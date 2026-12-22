@@ -173,6 +173,7 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
     <a href="#items" data-v="items" class="admin-only">Setup</a>
   </nav>
   <div id="sync">Connecting…</div>
+  <button id="reload" class="btn ghost" style="color:#fff;border-color:#ffffff66;min-height:40px;padding:8px 14px" aria-label="Refresh"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px;margin-right:6px"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>Refresh</button>
   <button id="lock" class="btn ghost" style="color:#fff;border-color:#ffffff66;min-height:40px;padding:8px 14px">Lock</button>
 </header>
 
@@ -312,6 +313,7 @@ $('#pinForm').onsubmit=async e=>{e.preventDefault();pin=$('#pin').value.trim();
   const r=await fetch('/api/state',{headers:{'x-booth-pin':pin}}).catch(()=>null);
   if(r&&r.ok){try{localStorage.setItem('promo.pin',pin)}catch(e){}$('#pinModal').hidden=true;refresh()}
   else{$('#pin').value='';$('#pinErr').textContent=r&&r.status===401?'That PIN didn’t work. Try again.':r&&r.status===429?'Too many tries. Wait a minute.':'Can’t reach the server.'}};
+$('#reload').onclick=()=>{setSync('Refreshing…');$('#reload').disabled=true;location.reload()};
 $('#lock').onclick=()=>{pin='';try{localStorage.removeItem('promo.pin')}catch(e){}showPin()};
 let lastSig='',polling=false;
 async function refresh(){
@@ -578,11 +580,19 @@ function renderRequests(){
       return `<li><span>${esc(num(l.qty)+' × '+l.name)}</span><span class="${short?'short':'note'}">${it?(short?'Only '+lf+' left':lf+' left'):'Item removed'}</span></li>`}).join('');
     const total=r.lines.reduce((t,l)=>t+num(l.qty),0);
     return `<div class="req ${Date.now()-num(r.ts)<300000?'new':''}"><div><h3>${esc(r.name)}</h3><div class="meta">${esc(r.dept)}${r.deptCode?' · #'+esc(r.deptCode):''} · ${total} item${total===1?'':'s'} · ${esc(ago(num(r.ts)))}</div></div>
-      <ul>${lines}</ul><div class="actions"><button class="del" data-decline="${esc(r.id)}">Decline</button><button class="btn" style="background:var(--blue);color:#fff;min-width:160px" data-fulfill="${esc(r.id)}">Fulfill</button></div></div>`}).join('')
+      <ul>${lines}</ul><div class="actions"><button class="del" data-rdel="${esc(r.id)}" style="margin-right:auto">Delete</button><button class="del" data-decline="${esc(r.id)}">Decline</button><button class="btn" style="background:var(--blue);color:#fff;min-width:160px" data-fulfill="${esc(r.id)}">Fulfill</button></div></div>`}).join('')
     :'<p class="empty">No open requests.</p>';
   const done=requests.filter(r=>r.status!=='open').sort((a,b)=>num(b.doneAt||b.ts)-num(a.doneAt||a.ts)).slice(0,30);
-  $('#doneReqs').innerHTML=`<thead><tr><th>Requested</th><th>Name</th><th>Department</th><th>Items</th><th>Status</th></tr></thead><tbody>`+
-    (done.map(r=>`<tr><td>${esc(new Date(num(r.ts)).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}))}</td><td>${esc(r.name)}</td><td>${esc(r.dept)}</td><td>${r.lines.map(l=>esc(num(l.qty)+' × '+l.name)).join(', ')}</td><td><span class="status ${esc(r.status)}">${r.status==='fulfilled'?'Fulfilled':'Declined'}</span></td></tr>`).join('')||'<tr><td>Nothing yet.</td></tr>')+'</tbody>';
+  $('#doneReqs').innerHTML=`<thead><tr><th>Requested</th><th>Name</th><th>Department</th><th>Items</th><th>Status</th><th></th></tr></thead><tbody>`+
+    (done.map(r=>`<tr><td>${esc(new Date(num(r.ts)).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}))}</td><td>${esc(r.name)}</td><td>${esc(r.dept)}</td><td>${r.lines.map(l=>esc(num(l.qty)+' × '+l.name)).join(', ')}</td><td><span class="status ${esc(r.status)}">${r.status==='fulfilled'?'Fulfilled':'Declined'}</span></td><td><button class="del" data-rdel="${esc(r.id)}">Delete</button></td></tr>`).join('')||'<tr><td>Nothing yet.</td></tr>')+'</tbody>';
+}
+// Removes the request record only. An order made by fulfilling it stays on the Report (delete that there).
+async function deleteRequest(id,btn){
+  btn.disabled=true;
+  try{const r=await fetch('/api/requests/'+encodeURIComponent(id),{method:'DELETE',headers:{'x-booth-pin':pin}});
+    if(r.status===401){showPin();return}if(!r.ok&&r.status!==204)throw 0;
+    toast('Request deleted');await refresh();
+  }catch(e){toast('Couldn’t delete that request')}finally{btn.disabled=false}
 }
 async function reqAction(id,action,btn){
   btn.disabled=true;
@@ -594,6 +604,11 @@ async function reqAction(id,action,btn){
 }
 document.addEventListener('click',e=>{
   const f=e.target.closest('[data-fulfill]');if(f){reqAction(f.dataset.fulfill,'fulfill',f);return}
+  const x=e.target.closest('[data-rdel]');
+  if(x){
+    if(!x.classList.contains('armed')){x.classList.add('armed');x.textContent='Tap to confirm';setTimeout(()=>{x.classList.remove('armed');x.textContent='Delete'},6000);return}
+    deleteRequest(x.dataset.rdel,x);return;
+  }
   const d=e.target.closest('[data-decline]');if(!d)return;
   if(!d.classList.contains('armed')){d.classList.add('armed');d.textContent='Tap to confirm';setTimeout(()=>{d.classList.remove('armed');d.textContent='Decline'},6000);return}
   reqAction(d.dataset.decline,'decline',d);

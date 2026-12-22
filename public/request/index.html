@@ -171,9 +171,9 @@ input[type=text]{width:100%;font-size:22px;padding:14px;border-radius:12px;borde
 </div>
 <div class="modal" id="lockModal" hidden>
   <div class="dlg">
-    <h2>Disconnect this kiosk?</h2>
-    <div class="note">It will ask for the booth PIN again.</div>
-    <div class="row" style="justify-content:flex-end;margin-top:18px"><button class="btn ghost" style="color:var(--blue)" id="lockNo">Cancel</button><button class="btn primary" id="lockYes">Disconnect</button></div>
+    <h2>Kiosk options</h2>
+    <div class="note">For booth staff. Refresh reloads the latest products and app. Disconnect asks for the booth PIN again.</div>
+    <div class="row" style="justify-content:flex-end;margin-top:18px"><button class="btn ghost" style="color:var(--blue)" id="lockNo">Cancel</button><button class="btn ghost" style="color:var(--blue)" id="kRefresh">Refresh</button><button class="btn primary" id="lockYes">Disconnect</button></div>
   </div>
 </div>
 <div class="toast" id="toast" hidden></div>
@@ -309,6 +309,7 @@ $('#pinForm').onsubmit=async e=>{e.preventDefault();const p=$('#pin').value.trim
 let hold;$('#logo').addEventListener('pointerdown',()=>{hold=setTimeout(()=>$('#lockModal').hidden=false,3000)});
 ['pointerup','pointerleave','pointercancel'].forEach(t=>$('#logo').addEventListener(t,()=>clearTimeout(hold)));
 $('#lockNo').onclick=()=>{$('#lockModal').hidden=true};
+$('#kRefresh').onclick=()=>location.reload();
 $('#lockYes').onclick=()=>{pin='';try{localStorage.removeItem('promo.pin')}catch(e){}$('#lockModal').hidden=true;resetAll();$('#pinModal').hidden=false};
 
 load();setInterval(()=>{if(!document.hidden&&$('#details').hidden)load()},30000);
