@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Request Promos</title>
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
+<link rel="apple-touch-icon" href="/request/icon-180.png">
+<link rel="manifest" href="/request/manifest.webmanifest">
+<meta name="theme-color" content="#1F4E79">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Request Promos">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a self-serve kiosk: friendly, big, nothing to figure out
+   IDEA: a shop counter catalog: product photos on white cards, a basket bar along the bottom
+   PICTURE: the product photo grid itself, full width
+   COLOUR and TYPE: company blues #1F4E79 / #2E75B6 / #D6E4F0, logo red #CC1F3F for the count; Source Sans 3
+   LAYOUT: logo bar, photo grid, sticky basket bar; then a details step and a thank-you screen */
+:root{color-scheme:light;--bg:#eef3f8;--panel:#fff;--ink:#10202f;--soft:#5b6b7b;--line:#d3dde7;--blue:#1F4E79;--mid:#2E75B6;--pale:#D6E4F0;--red:#CC1F3F;--out:#b3261e}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.45 "Source Sans 3",system-ui,sans-serif;overflow-x:clip;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+input{-webkit-user-select:text;user-select:text}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--mid);outline-offset:2px}
+header{background:#fff;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:14px;padding:calc(12px + env(safe-area-inset-top)) max(3vw,16px) 12px}
+header img{height:44px;width:auto}
+header h1{margin:0;font-size:clamp(22px,3vw,30px);font-weight:800;line-height:1.1;color:var(--blue)}
+header p{margin:0;color:var(--soft);font-size:15px}
+main{max-width:1300px;margin:0 auto;padding:18px max(3vw,16px) 140px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:16px}
+.card{background:var(--panel);border:2px solid var(--line);border-radius:18px;overflow:hidden;display:flex;flex-direction:column}
+.card.in{border-color:var(--blue);box-shadow:0 0 0 2px var(--blue) inset}
+.card .pic{border:0;padding:0;background:#fff;aspect-ratio:1/1;display:grid;place-items:center;position:relative}
+.card .pic img{width:100%;height:100%;object-fit:contain;padding:10px}
+.card .pic .none{color:var(--soft);font-size:15px;display:grid;place-items:center;gap:6px}
+.card .pic .none svg{width:54px;height:54px;opacity:.45}
+.card .badge{position:absolute;top:10px;right:10px;background:var(--red);color:#fff;min-width:36px;height:36px;border-radius:99px;display:grid;place-items:center;font-weight:800;font-size:18px;padding:0 10px}
+.card .info{padding:12px 14px 6px}
+.card .nm{font-weight:700;font-size:19px;line-height:1.2}
+.card .av{font-size:14px;color:var(--soft)}
+.card.out .pic img{opacity:.35}.card.out .av{color:var(--out);font-weight:700}
+.step{display:grid;grid-template-columns:60px minmax(0,1fr) 60px;align-items:center;margin-top:auto;border-top:1px solid var(--line)}
+.step button{height:56px;border:0;background:var(--pale);font-size:28px;font-weight:800;color:var(--blue)}
+.step button:disabled{opacity:.35;cursor:not-allowed}
+.step span{text-align:center;font-size:22px;font-weight:800;font-variant-numeric:tabular-nums}
+.step span.z{color:var(--soft);font-weight:600}
+.bar{position:fixed;left:0;right:0;bottom:0;background:var(--blue);color:#fff;padding:14px max(3vw,16px) calc(14px + env(safe-area-inset-bottom));display:flex;gap:14px;align-items:center;justify-content:space-between;box-shadow:0 -6px 24px #0002;z-index:5}
+.bar .sum{font-size:18px;font-weight:600}
+.bar .sum b{font-size:24px}
+.btn{border:0;border-radius:14px;padding:14px 26px;min-height:56px;font-weight:800;font-size:19px;background:#fff;color:var(--blue)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn.primary{background:var(--blue);color:#fff}
+.btn.ghost{background:transparent;color:inherit;border:2px solid currentColor;opacity:.85}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+/* details + thanks screens */
+.screen{position:fixed;inset:0;background:var(--bg);z-index:10;overflow:auto;padding:calc(18px + env(safe-area-inset-top)) max(3vw,16px) 40px}
+.screen[hidden]{display:none}
+.sheet{max-width:860px;margin:0 auto;background:#fff;border-radius:20px;padding:clamp(18px,3vw,32px);border:1px solid var(--line)}
+.sheet h2{margin:0 0 4px;font-size:clamp(26px,3.2vw,34px);line-height:1.1;color:var(--blue)}
+.picked{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:6px}
+.picked li{display:flex;align-items:center;gap:12px;padding:8px 0;border-bottom:1px dashed var(--line)}
+.picked img,.picked .ph{width:44px;height:44px;object-fit:contain;border-radius:8px;border:1px solid var(--line);background:#fff;flex:none}
+.picked .q{margin-left:auto;font-weight:800;font-size:19px}
+label{display:block;font-weight:700;margin:20px 0 8px;font-size:18px}
+input[type=text]{width:100%;font-size:22px;padding:14px;border-radius:12px;border:2px solid var(--line);background:var(--bg);min-height:60px}
+.depts{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.dk{border:2px solid var(--line);background:var(--bg);border-radius:14px;padding:12px 14px;min-height:72px;text-align:left;display:flex;flex-direction:column;justify-content:center;gap:2px}
+.dk .dn{font-size:19px;font-weight:700;line-height:1.15}.dk .dc{font-size:14px;color:var(--soft)}
+.dk[aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:#fff}.dk[aria-pressed=true] .dc{color:#ffffffc0}
+.dk.other{border-style:dashed}
+#otherWrap[hidden]{display:none}
+.err{color:var(--out);font-weight:700;min-height:1.5em;margin:12px 0 0}
+.thanks{display:grid;place-items:center;text-align:center;min-height:100%}
+.thanks .tick{width:120px;height:120px;border-radius:50%;background:var(--blue);display:grid;place-items:center;margin:0 auto 18px}
+.thanks h2{font-size:clamp(32px,5vw,48px);margin:0;color:var(--blue);line-height:1.05}
+.thanks p{font-size:20px;color:var(--soft);margin:12px 0 24px}
+.note{color:var(--soft);font-size:15px}
+.modal{position:fixed;inset:0;background:#0009;display:grid;place-items:center;padding:16px;z-index:30}
+.modal[hidden]{display:none}
+.dlg{background:#fff;border-radius:18px;padding:22px;width:min(420px,100%)}
+.dlg h2{margin:0 0 4px}
+.toast{position:fixed;left:50%;top:calc(20px + env(safe-area-inset-top));transform:translateX(-50%);background:#10202f;color:#fff;padding:14px 22px;border-radius:12px;font-weight:600;z-index:40}
+.toast[hidden]{display:none}
+.empty{color:var(--soft);padding:30px 0;text-align:center;font-size:19px}
+@media(max-width:520px){.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.card .nm{font-size:17px}.step{grid-template-columns:48px minmax(0,1fr) 48px}.bar .sum{font-size:16px}.btn{padding:12px 18px}}
+@media(prefers-reduced-motion:no-preference){.card{transition:border-color .15s}}
+</style>
+</head>
+<body>
+<header>
+  <img src="/logo-mark.png" alt="" id="logo">
+  <div><h1>Request promos</h1><p>Pick what you need, then add your name and department.</p></div>
+</header>
+
+<main>
+  <div class="grid" id="grid"><p class="empty">Loading products…</p></div>
+</main>
+
+<div class="bar">
+  <div class="sum" id="sum">Tap a product to add it</div>
+  <div class="row">
+    <button class="btn ghost" id="reset" hidden>Start over</button>
+    <button class="btn" id="next" disabled>Next</button>
+  </div>
+</div>
+
+<section class="screen" id="details" hidden>
+  <form class="sheet" id="form">
+    <h2>Almost done</h2>
+    <div class="note">Check your items, then tell us who you are.</div>
+    <ul class="picked" id="picked"></ul>
+    <label for="name">Your name</label>
+    <input type="text" id="name" autocomplete="off" autocapitalize="words" maxlength="60">
+    <label>Department</label>
+    <div class="depts" id="depts" role="group" aria-label="Department"></div>
+    <div id="otherWrap" hidden>
+      <label for="other">Department name or number</label>
+      <input type="text" id="other" autocomplete="off" maxlength="40">
+    </div>
+    <p class="err" id="err"></p>
+    <div class="row" style="justify-content:space-between;margin-top:8px">
+      <button type="button" class="btn ghost" style="color:var(--blue)" id="back">Back to products</button>
+      <button type="submit" class="btn primary" id="send">Send request</button>
+    </div>
+  </form>
+</section>
+
+<section class="screen" id="thanks" hidden>
+  <div class="thanks"><div>
+    <div class="tick"><svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
+    <h2 id="thanksTitle">Request sent</h2>
+    <p>The booth team has been notified and will get your items ready.</p>
+    <button class="btn primary" id="done">Done</button>
+    <p class="note" id="countdown"></p>
+  </div></div>
+</section>
+
+<div class="modal" id="pinModal" hidden>
+  <form class="dlg" id="pinForm">
+    <h2>Set up this device</h2>
+    <div class="note">Enter the booth PIN once to connect this kiosk.</div>
+    <label for="pin" style="margin-top:14px">PIN</label>
+    <input type="text" id="pin" inputmode="numeric" autocomplete="off" style="text-align:center;letter-spacing:.3em;font-weight:800">
+    <p class="err" id="pinErr"></p>
+    <div class="row" style="justify-content:flex-end"><button type="submit" class="btn primary">Connect</button></div>
+  </form>
+</div>
+<div class="modal" id="lockModal" hidden>
+  <div class="dlg">
+    <h2>Disconnect this kiosk?</h2>
+    <div class="note">It will ask for the booth PIN again.</div>
+    <div class="row" style="justify-content:flex-end;margin-top:18px"><button class="btn ghost" style="color:var(--blue)" id="lockNo">Cancel</button><button class="btn primary" id="lockYes">Disconnect</button></div>
+  </div>
+</div>
+<div class="toast" id="toast" hidden></div>
+
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const num=v=>{const n=Number(v);return Number.isFinite(n)?n:0};
+const NOPHOTO='<span class="none"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 8"/></svg>No photo</span>';
+let items=[],depts=[],cart={},pick=null,pin='';
+try{pin=localStorage.getItem('promo.pin')||''}catch(e){}
+
+let tt;function toast(t){const el=$('#toast');el.textContent=t;el.hidden=false;clearTimeout(tt);tt=setTimeout(()=>el.hidden=true,3000)}
+const photo=i=>i.photo?'/api/photos/'+encodeURIComponent(i.id)+'?v='+num(i.photo):'';
+
+async function load(){
+  try{
+    const r=await fetch('/api/catalog',{headers:{'x-booth-pin':pin},cache:'no-store'});
+    if(r.status===401){$('#pinModal').hidden=false;setTimeout(()=>$('#pin').focus(),30);return}
+    if(!r.ok)throw 0;
+    const d=await r.json();
+    items=(Array.isArray(d.items)?d.items:[]).map(i=>({id:String(i.id),name:String(i.name),kind:i.kind==='bag'?'bag':'addon',photo:num(i.photo),left:Math.max(0,Math.round(num(i.left)))}));
+    depts=(Array.isArray(d.departments)?d.departments:[]).map(x=>({id:String(x.id),name:String(x.name),code:String(x.code||'')}));
+    for(const id in cart){const it=items.find(i=>i.id===id);if(!it)delete cart[id];else if(cart[id]>it.left)cart[id]=it.left;if(!cart[id])delete cart[id]}
+    render();
+  }catch(e){if(!items.length)$('#grid').innerHTML='<p class="empty">Can’t reach the server. Checking again…</p>'}
+}
+
+function render(){
+  const sorted=[...items].sort((a,b)=>(a.kind==='bag'?0:1)-(b.kind==='bag'?0:1));
+  $('#grid').innerHTML=sorted.length?sorted.map(i=>{const q=cart[i.id]||0,out=i.left<=0,nm=esc(i.name);
+    return `<div class="card ${q?'in':''} ${out?'out':''}">
+      <button class="pic" data-add="${esc(i.id)}" ${out||q>=i.left?'disabled':''} aria-label="Add one ${nm}">${i.photo?`<img src="${esc(photo(i))}" alt="${nm}" loading="lazy">`:NOPHOTO}${q?`<span class="badge">${q}</span>`:''}</button>
+      <div class="info"><div class="nm">${nm}</div><div class="av">${out?'Out of stock':i.left+' available'}</div></div>
+      <div class="step"><button data-dec="${esc(i.id)}" ${q?'':'disabled'} aria-label="One less ${nm}">−</button><span class="${q?'':'z'}">${q}</span><button data-add="${esc(i.id)}" ${out||q>=i.left?'disabled':''} aria-label="One more ${nm}">+</button></div>
+    </div>`}).join(''):'<p class="empty">No products yet.</p>';
+  const n=Object.values(cart).reduce((t,q)=>t+q,0);
+  $('#sum').innerHTML=n?`<b>${n}</b> item${n===1?'':'s'} selected`:'Tap a product to add it';
+  $('#next').disabled=!n;$('#reset').hidden=!n;
+}
+document.addEventListener('click',e=>{
+  const a=e.target.closest('[data-add]');if(a&&!a.disabled){const it=items.find(i=>i.id===a.dataset.add);if(it&&(cart[it.id]||0)<it.left){cart[it.id]=(cart[it.id]||0)+1;render()}return}
+  const d=e.target.closest('[data-dec]');if(d){const id=d.dataset.dec;cart[id]=(cart[id]||0)-1;if(cart[id]<=0)delete cart[id];render()}
+});
+function resetAll(){cart={};pick=null;$('#name').value='';$('#other').value='';$('#err').textContent='';$('#details').hidden=true;$('#thanks').hidden=true;render();scrollTo(0,0)}
+$('#reset').onclick=resetAll;
+
+// details step
+function renderDepts(){
+  $('#depts').innerHTML=depts.map(d=>`<button type="button" class="dk" data-d="${esc(d.id)}" aria-pressed="${!!(pick&&pick.id===d.id)}"><span class="dn">${esc(d.name)}</span>${d.code?`<span class="dc">#${esc(d.code)}</span>`:''}</button>`).join('')+
+    `<button type="button" class="dk other" data-d="__other" aria-pressed="${!!(pick&&pick.other)}"><span class="dn">Other…</span><span class="dc">Type it in</span></button>`;
+  $('#otherWrap').hidden=!(pick&&pick.other);
+}
+$('#next').onclick=()=>{
+  $('#picked').innerHTML=Object.keys(cart).map(id=>{const it=items.find(i=>i.id===id);if(!it)return'';
+    return `<li>${it.photo?`<img src="${esc(photo(it))}" alt="">`:'<span class="ph"></span>'}<span>${esc(it.name)}</span><span class="q">× ${cart[id]}</span></li>`}).join('');
+  $('#err').textContent='';renderDepts();$('#details').hidden=false;$('#details').scrollTop=0;
+};
+$('#back').onclick=()=>{$('#details').hidden=true};
+$('#depts').onclick=e=>{const b=e.target.closest('[data-d]');if(!b)return;
+  if(b.dataset.d==='__other'){pick={other:true};renderDepts();setTimeout(()=>$('#other').focus(),30);return}
+  const d=depts.find(x=>x.id===b.dataset.d);if(d){pick={id:d.id,name:d.name,code:d.code};renderDepts();$('#err').textContent=''}};
+$('#form').onsubmit=async e=>{
+  e.preventDefault();
+  const name=$('#name').value.trim();
+  if(!name){$('#err').textContent='Please type your name.';$('#name').focus();return}
+  if(!pick){$('#err').textContent='Please tap your department.';return}
+  const dept=pick.other?$('#other').value.trim():pick.name;
+  if(!dept){$('#err').textContent='Please type your department.';$('#other').focus();return}
+  const lines=Object.keys(cart).map(id=>({id,qty:cart[id]}));
+  $('#send').disabled=true;$('#err').textContent='';
+  try{
+    const r=await fetch('/api/requests',{method:'POST',headers:{'content-type':'application/json','x-booth-pin':pin},body:JSON.stringify({name,dept,deptCode:pick.other?'':pick.code,lines})});
+    if(r.status===401){$('#pinModal').hidden=false;throw new Error('pin')}
+    if(!r.ok)throw new Error(await r.text());
+    $('#thanksTitle').textContent='Thanks, '+name.split(' ')[0]+'!';
+    $('#details').hidden=true;$('#thanks').hidden=false;startCountdown();load();
+  }catch(err){if(err.message!=='pin')$('#err').textContent='Couldn’t send your request. Please try again.'}
+  finally{$('#send').disabled=false}
+};
+
+// thank-you screen resets itself for the next person
+let cd,cdLeft=0;
+function startCountdown(){cdLeft=10;tick();clearInterval(cd);cd=setInterval(tick,1000)}
+function tick(){if(cdLeft<=0){clearInterval(cd);resetAll();return}$('#countdown').textContent='Starting over in '+cdLeft+'…';cdLeft--}
+$('#done').onclick=()=>{clearInterval(cd);resetAll()};
+
+// walk-away reset: clear a half-finished request after 2 minutes without a touch
+let idle;function poke(){clearTimeout(idle);idle=setTimeout(()=>{if(Object.keys(cart).length||!$('#details').hidden)resetAll()},120000)}
+['pointerdown','keydown'].forEach(t=>addEventListener(t,poke,{passive:true}));poke();
+
+// PIN setup (done once by an admin)
+$('#pinForm').onsubmit=async e=>{e.preventDefault();const p=$('#pin').value.trim();
+  const r=await fetch('/api/catalog',{headers:{'x-booth-pin':p}}).catch(()=>null);
+  if(r&&r.ok){pin=p;try{localStorage.setItem('promo.pin',p)}catch(e){}$('#pinModal').hidden=true;$('#pin').value='';load()}
+  else{$('#pin').value='';$('#pinErr').textContent=r&&r.status===401?'That PIN didn’t work.':r&&r.status===429?'Too many tries. Wait a minute.':'Can’t reach the server.'}};
+// hidden admin way out: press and hold the logo for 3 seconds
+let hold;$('#logo').addEventListener('pointerdown',()=>{hold=setTimeout(()=>$('#lockModal').hidden=false,3000)});
+['pointerup','pointerleave','pointercancel'].forEach(t=>$('#logo').addEventListener(t,()=>clearTimeout(hold)));
+$('#lockNo').onclick=()=>{$('#lockModal').hidden=true};
+$('#lockYes').onclick=()=>{pin='';try{localStorage.removeItem('promo.pin')}catch(e){}$('#lockModal').hidden=true;resetAll();$('#pinModal').hidden=false};
+
+load();setInterval(()=>{if(!document.hidden&&$('#details').hidden)load()},30000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)load()});
+}
+</script>
+</body>
+</html>

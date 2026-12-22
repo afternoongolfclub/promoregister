@@ -1,0 +1,93 @@
+import { getStore } from "@netlify/blobs"
+
+// One site-wide store:
+//   items, departments           – JSON lists edited in admin Setup
+//   orders/<id>                  – a checkout (one blob each, so devices never overwrite each other)
+//   requests/<id>                – a sales rep's promo request (open → fulfilled / declined)
+//   photos/<itemId>              – product photo (JPEG)
+//   push/subs/<hash>             – admin devices that turned on notifications
+//   push/vapid                   – the site's web push keys, created on first use
+export const store = () => getStore({ name: "promo-register", consistency: "strong" })
+
+export const num = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0)
+export const str = (v: unknown, max = 120) => String(v ?? "").trim().slice(0, max)
+export const safeId = (v: unknown) => str(v, 40).replace(/[^\w-]/g, "")
+
+export function pinOk(req: Request) {
+  const pin = Netlify.env.get("BOOTH_PIN")
+  if (!pin) return false // no PIN set: stay locked rather than open
+  const given = req.headers.get("x-booth-pin") ?? ""
+  if (given.length !== pin.length) return false
+  let diff = 0
+  for (let i = 0; i < pin.length; i++) diff |= pin.charCodeAt(i) ^ given.charCodeAt(i)
+  return diff === 0
+}
+
+const SAMPLE_ITEMS = [
+  { id: "bag", name: "Standard promo bag", kind: "bag", stock: 250, cost: 0 },
+  { id: "hat", name: "Cap", kind: "addon", stock: 100, cost: 0 },
+  { id: "tumbler", name: "Tumbler", kind: "addon", stock: 75, cost: 0 },
+  { id: "shirt", name: "T-shirt", kind: "addon", stock: 120, cost: 0 },
+  { id: "jacket", name: "Jacket", kind: "addon", stock: 30, cost: 0 },
+  { id: "notebook", name: "Notebook", kind: "addon", stock: 150, cost: 0 },
+]
+
+const SAMPLE_DEPTS = [
+  { id: "south-ana", name: "South - ANA", code: "" },
+  { id: "north-ana", name: "North - ANA", code: "" },
+  { id: "east-ana", name: "East - ANA", code: "" },
+  { id: "west-ana", name: "West - ANA", code: "" },
+  { id: "la", name: "LA", code: "" },
+  { id: "eu", name: "EU", code: "" },
+  { id: "corp", name: "CORP", code: "" },
+  { id: "jan", name: "JAN", code: "" },
+]
+
+export function cleanItem(i: any) {
+  return {
+    id: safeId(i?.id) || Math.random().toString(36).slice(2, 9),
+    name: str(i?.name) || "Item",
+    kind: i?.kind === "bag" ? "bag" : "addon",
+    stock: Math.max(0, Math.round(num(i?.stock))),
+    cost: Math.max(0, num(i?.cost)),
+    photo: Math.max(0, Math.round(num(i?.photo))), // photo version (0 = none)
+  }
+}
+
+export function cleanDept(d: any) {
+  return {
+    id: safeId(d?.id) || Math.random().toString(36).slice(2, 9),
+    name: str(d?.name, 60) || "Department",
+    code: str(d?.code, 40),
+  }
+}
+
+export async function readItems() {
+  const items = await store().get("items", { type: "json" })
+  return (Array.isArray(items) ? items : SAMPLE_ITEMS).map(cleanItem)
+}
+
+export async function readDepts() {
+  const depts = await store().get("departments", { type: "json" })
+  return Array.isArray(depts) ? depts : SAMPLE_DEPTS
+}
+
+export async function readAll(prefix: string) {
+  const s = store()
+  const { blobs } = await s.list({ prefix })
+  const all = await Promise.all(
+    blobs.map(async (b) => {
+      const o = await s.get(b.key, { type: "json" })
+      return o ? { ...o, id: b.key.slice(prefix.length) } : null
+    }),
+  )
+  return all.filter(Boolean) as any[]
+}
+
+export function givenOut(orders: any[]) {
+  const g: Record<string, number> = {}
+  for (const o of orders) for (const l of o.lines ?? []) g[l.id] = (g[l.id] ?? 0) + num(l.qty)
+  return g
+}
+
+export const newId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`

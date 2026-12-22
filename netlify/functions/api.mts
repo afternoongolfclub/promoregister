@@ -1,97 +1,93 @@
-import { getStore } from "@netlify/blobs"
 import type { Config, Context } from "@netlify/functions"
+import { generateVAPIDKeys, sendNotification } from "web-push"
+import {
+  cleanDept, cleanItem, givenOut, newId, num, pinOk, readAll, readDepts, readItems, safeId, store, str,
+} from "../lib/common.mts"
 
-// Items live in one JSON blob ("items"); each order is its own blob ("orders/<id>"),
-// so two devices checking out at once never overwrite each other.
-const store = () => getStore({ name: "promo-register", consistency: "strong" })
-
-const SAMPLE_ITEMS = [
-  { id: "bag", name: "Standard promo bag", kind: "bag", stock: 250, cost: 0 },
-  { id: "hat", name: "Cap", kind: "addon", stock: 100, cost: 0 },
-  { id: "tumbler", name: "Tumbler", kind: "addon", stock: 75, cost: 0 },
-  { id: "shirt", name: "T-shirt", kind: "addon", stock: 120, cost: 0 },
-  { id: "jacket", name: "Jacket", kind: "addon", stock: 30, cost: 0 },
-  { id: "notebook", name: "Notebook", kind: "addon", stock: 150, cost: 0 },
-]
-
-const num = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0)
-const str = (v: unknown, max = 120) => String(v ?? "").trim().slice(0, max)
-
-function cleanItem(i: any) {
-  return {
-    id: str(i?.id, 40).replace(/[^\w-]/g, "") || Math.random().toString(36).slice(2, 9),
-    name: str(i?.name) || "Item",
-    kind: i?.kind === "bag" ? "bag" : "addon",
-    stock: Math.max(0, Math.round(num(i?.stock))),
-    cost: Math.max(0, num(i?.cost)),
-  }
-}
-
-const SAMPLE_DEPTS = [
-  { id: "south-ana", name: "South - ANA", code: "" },
-  { id: "north-ana", name: "North - ANA", code: "" },
-  { id: "east-ana", name: "East - ANA", code: "" },
-  { id: "west-ana", name: "West - ANA", code: "" },
-  { id: "la", name: "LA", code: "" },
-  { id: "eu", name: "EU", code: "" },
-  { id: "corp", name: "CORP", code: "" },
-  { id: "jan", name: "JAN", code: "" },
-]
-
-function cleanDept(d: any) {
-  return {
-    id: str(d?.id, 40).replace(/[^\w-]/g, "") || Math.random().toString(36).slice(2, 9),
-    name: str(d?.name, 60) || "Department",
-    code: str(d?.code, 40),
-  }
-}
-
-async function readDepts() {
-  const depts = await store().get("departments", { type: "json" })
-  return Array.isArray(depts) ? depts : SAMPLE_DEPTS
-}
-
-async function readItems() {
-  const items = await store().get("items", { type: "json" })
-  return Array.isArray(items) ? items : SAMPLE_ITEMS
-}
-
-async function readOrders() {
+// ---------- web push ----------
+// Keys are made once and kept in the store, so there is nothing to configure in Netlify.
+async function vapid() {
   const s = store()
-  const { blobs } = await s.list({ prefix: "orders/" })
-  const all = await Promise.all(
+  let keys = (await s.get("push/vapid", { type: "json" })) as any
+  if (!keys?.publicKey) {
+    const fresh = generateVAPIDKeys()
+    await s.setJSON("push/vapid", fresh, { onlyIfNew: true })
+    keys = await s.get("push/vapid", { type: "json" }) // whoever won the race
+  }
+  return keys as { publicKey: string; privateKey: string }
+}
+
+async function subKey(endpoint: string) {
+  const h = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(endpoint))
+  return "push/subs/" + [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 40)
+}
+
+async function notifyAdmins(payload: object) {
+  const s = store()
+  const keys = await vapid()
+  const vapidDetails = { subject: "https://promoregister.netlify.app", publicKey: keys.publicKey, privateKey: keys.privateKey }
+  const { blobs } = await s.list({ prefix: "push/subs/" })
+  await Promise.all(
     blobs.map(async (b) => {
-      const o = await s.get(b.key, { type: "json" })
-      return o ? { ...o, id: b.key.slice("orders/".length) } : null
+      const sub = await s.get(b.key, { type: "json" })
+      if (!sub) return
+      try {
+        await sendNotification(sub as any, JSON.stringify(payload), { TTL: 3600, urgency: "high", vapidDetails })
+      } catch (e: any) {
+        // the device unsubscribed or the browser dropped it: forget it
+        if (e?.statusCode === 404 || e?.statusCode === 410) await s.delete(b.key)
+        else console.error("push failed", e?.statusCode, e?.body)
+      }
     }),
   )
-  return all.filter(Boolean)
 }
 
-function pinOk(req: Request) {
-  const pin = Netlify.env.get("BOOTH_PIN")
-  if (!pin) return false // no PIN set: lock everything rather than leave it open
-  const given = req.headers.get("x-booth-pin") ?? ""
-  if (given.length !== pin.length) return false
-  let diff = 0
-  for (let i = 0; i < pin.length; i++) diff |= pin.charCodeAt(i) ^ given.charCodeAt(i)
-  return diff === 0
+// ---------- helpers ----------
+function cleanLines(lines: unknown, items: any[]) {
+  if (!Array.isArray(lines)) return []
+  const out: any[] = []
+  for (const l of lines.slice(0, 100)) {
+    const it = items.find((i) => i.id === safeId((l as any)?.id))
+    const qty = Math.max(0, Math.min(999, Math.round(num((l as any)?.qty))))
+    if (it && qty > 0) out.push({ id: it.id, name: it.name, kind: it.kind, qty, cost: it.cost })
+  }
+  return out
 }
 
 export default async (req: Request, context: Context) => {
   const route = new URL(req.url).pathname.replace(/^\/api\/?/, "")
   if (!pinOk(req)) return new Response("PIN required", { status: 401 })
+  const s = store()
   try {
+    // Everything the register and admin apps show.
     if (req.method === "GET" && route === "state") {
-      const [items, departments, orders] = await Promise.all([readItems(), readDepts(), readOrders()])
-      return Response.json({ items, departments, orders }, { headers: { "cache-control": "no-store" } })
+      const [items, departments, orders, requests] = await Promise.all([
+        readItems(), readDepts(), readAll("orders/"), readAll("requests/"),
+      ])
+      return Response.json({ items, departments, orders, requests }, { headers: { "cache-control": "no-store" } })
+    }
+
+    // What the request kiosk needs: products with how many are left, and departments. No orders.
+    if (req.method === "GET" && route === "catalog") {
+      const [items, departments, orders] = await Promise.all([readItems(), readDepts(), readAll("orders/")])
+      const g = givenOut(orders)
+      return Response.json(
+        {
+          items: items.map((i) => ({ id: i.id, name: i.name, kind: i.kind, photo: i.photo, left: i.stock - (g[i.id] ?? 0) })),
+          departments,
+        },
+        { headers: { "cache-control": "no-store" } },
+      )
     }
 
     if (req.method === "PUT" && route === "items") {
       const body = await req.json()
       if (!Array.isArray(body?.items) || body.items.length > 200) return new Response("Bad items", { status: 400 })
-      const items = body.items.map(cleanItem)
-      await store().setJSON("items", items)
+      const current = await readItems()
+      // photos are only changed through /api/photos, so keep what is stored
+      const items = body.items.map(cleanItem).map((i: any) => ({ ...i, photo: current.find((c) => c.id === i.id)?.photo ?? 0 }))
+      await s.setJSON("items", items)
+      for (const c of current) if (c.photo && !items.some((i: any) => i.id === c.id)) await s.delete(`photos/${c.id}`)
       return Response.json({ items })
     }
 
@@ -99,7 +95,7 @@ export default async (req: Request, context: Context) => {
       const body = await req.json()
       if (!Array.isArray(body?.departments) || body.departments.length > 300) return new Response("Bad departments", { status: 400 })
       const departments = body.departments.map(cleanDept)
-      await store().setJSON("departments", departments)
+      await s.setJSON("departments", departments)
       return Response.json({ departments })
     }
 
@@ -115,24 +111,104 @@ export default async (req: Request, context: Context) => {
         note: str(body?.note, 200),
         lines: lines
           .map((l: any) => ({
-            id: str(l?.id, 40),
-            name: str(l?.name),
-            kind: l?.kind === "bag" ? "bag" : "addon",
-            qty: Math.max(0, Math.round(num(l?.qty))),
-            cost: Math.max(0, num(l?.cost)),
+            id: str(l?.id, 40), name: str(l?.name), kind: l?.kind === "bag" ? "bag" : "addon",
+            qty: Math.max(0, Math.round(num(l?.qty))), cost: Math.max(0, num(l?.cost)),
           }))
           .filter((l: any) => l.id && l.qty > 0),
       }
       if (!order.lines.length) return new Response("No items", { status: 400 })
-      const id = `${order.ts}-${Math.random().toString(36).slice(2, 8)}`
-      await store().setJSON(`orders/${id}`, order, { onlyIfNew: true })
+      const id = newId()
+      await s.setJSON(`orders/${id}`, order, { onlyIfNew: true })
       return Response.json({ id, ...order }, { status: 201 })
     }
 
-    const del = route.match(/^orders\/([\w-]+)$/)
-    if (req.method === "DELETE" && del) {
-      await store().delete(`orders/${del[1]}`)
+    const delOrder = route.match(/^orders\/([\w-]+)$/)
+    if (req.method === "DELETE" && delOrder) {
+      await s.delete(`orders/${delOrder[1]}`)
       return new Response(null, { status: 204 })
+    }
+
+    // ---------- sales rep requests ----------
+    if (req.method === "POST" && route === "requests") {
+      const body = await req.json()
+      const name = str(body?.name, 60)
+      const dept = str(body?.dept, 40)
+      const items = await readItems()
+      const lines = cleanLines(body?.lines, items)
+      if (!name) return new Response("Name is required", { status: 400 })
+      if (!dept) return new Response("Department is required", { status: 400 })
+      if (!lines.length) return new Response("Pick at least one item", { status: 400 })
+      const request = {
+        ts: Date.now(), status: "open", name, dept, deptCode: str(body?.deptCode, 40),
+        lines: lines.map(({ id, name, qty }) => ({ id, name, qty })),
+      }
+      const id = newId()
+      await s.setJSON(`requests/${id}`, request, { onlyIfNew: true })
+      const count = lines.reduce((t, l) => t + l.qty, 0)
+      context.waitUntil(
+        notifyAdmins({
+          title: `New promo request: ${name}`,
+          body: `${dept} · ${count} item${count === 1 ? "" : "s"}: ${lines.map((l) => `${l.qty} × ${l.name}`).join(", ")}`.slice(0, 200),
+          tag: `request-${id}`,
+          url: "/admin/#requests",
+        }).catch((e) => console.error(e)),
+      )
+      return Response.json({ id, ...request }, { status: 201 })
+    }
+
+    const act = route.match(/^requests\/([\w-]+)\/(fulfill|decline)$/)
+    if (req.method === "POST" && act) {
+      const [, id, action] = act
+      const key = `requests/${id}`
+      const entry = await s.getWithMetadata(key, { type: "json" })
+      if (entry === null) return new Response("Request not found", { status: 404 })
+      const request = entry.data as any
+      if (request.status !== "open") return new Response(`Already ${request.status}`, { status: 409 })
+
+      if (action === "decline") {
+        const { modified } = await s.setJSON(key, { ...request, status: "declined", doneAt: Date.now() }, { onlyIfMatch: entry.etag })
+        if (!modified) return new Response("Someone else just handled this request", { status: 409 })
+        return Response.json({ ok: true })
+      }
+
+      // fulfill: check stock, claim the request, then record the order
+      const [items, orders] = await Promise.all([readItems(), readAll("orders/")])
+      const g = givenOut(orders)
+      const lines = cleanLines(request.lines, items)
+      if (!lines.length) return new Response("None of these items exist any more", { status: 400 })
+      const short = lines.filter((l) => {
+        const it = items.find((i) => i.id === l.id)!
+        return it.stock - (g[l.id] ?? 0) < l.qty
+      })
+      if (short.length) return new Response(`Not enough left: ${short.map((l) => l.name).join(", ")}`, { status: 409 })
+      const orderId = newId()
+      const { modified } = await s.setJSON(
+        key, { ...request, status: "fulfilled", doneAt: Date.now(), orderId }, { onlyIfMatch: entry.etag },
+      )
+      if (!modified) return new Response("Someone else just handled this request", { status: 409 })
+      const order = {
+        ts: Date.now(), dept: request.dept, deptCode: request.deptCode ?? "",
+        note: `Request from ${request.name}`, requestId: id, lines,
+      }
+      await s.setJSON(`orders/${orderId}`, order, { onlyIfNew: true })
+      return Response.json({ ok: true, orderId })
+    }
+
+    // ---------- push sign-up (admin devices) ----------
+    if (req.method === "GET" && route === "push/key") {
+      return Response.json({ publicKey: (await vapid()).publicKey })
+    }
+    if (req.method === "POST" && route === "push/subscribe") {
+      const body = await req.json()
+      const sub = body?.subscription
+      if (!sub?.endpoint || !/^https:\/\//.test(sub.endpoint) || !sub?.keys?.p256dh || !sub?.keys?.auth)
+        return new Response("Bad subscription", { status: 400 })
+      await s.setJSON(await subKey(sub.endpoint), { endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth } })
+      return Response.json({ ok: true })
+    }
+    if (req.method === "POST" && route === "push/test") {
+      await notifyAdmins({ title: "IPPE Promos", body: "Notifications are on for this device.", tag: "test", url: "/admin/#requests" })
+      return Response.json({ ok: true })
     }
 
     return new Response("Not found", { status: 404 })
@@ -143,7 +219,7 @@ export default async (req: Request, context: Context) => {
 }
 
 export const config: Config = {
-  path: ["/api/state", "/api/items", "/api/departments", "/api/orders", "/api/orders/*"],
-  // Slows down PIN guessing; leaves room for several booth devices polling on one network.
+  path: ["/api/state", "/api/catalog", "/api/items", "/api/departments", "/api/orders", "/api/orders/*", "/api/requests", "/api/requests/*", "/api/push/*"],
+  // Slows down PIN guessing; leaves room for several devices polling on one network.
   rateLimit: { windowLimit: 300, windowSize: 60, aggregateBy: ["ip", "domain"] },
 }

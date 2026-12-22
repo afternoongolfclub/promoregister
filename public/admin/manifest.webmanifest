@@ -2,7 +2,7 @@
   "id": "/admin/",
   "name": "IPPE Promos Admin",
   "short_name": "Promos Admin",
-  "start_url": "/admin/#report",
+  "start_url": "/admin/#requests",
   "scope": "/admin/",
   "display": "standalone",
   "orientation": "any",

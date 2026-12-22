@@ -37,6 +37,26 @@ nav{display:flex;gap:6px;flex-wrap:wrap}
 nav a{color:#fff;text-decoration:none;padding:10px 16px;border-radius:10px;font-weight:600;min-height:44px;display:inline-flex;align-items:center}
 nav a[aria-current=page]{background:#fff;color:var(--blue)}
 body:not([data-mode=admin]) .admin-only{display:none}
+nav .count{display:inline-grid;place-items:center;min-width:22px;height:22px;padding:0 6px;margin-left:6px;border-radius:99px;background:#CC1F3F;color:#fff;font-size:13px;font-weight:800}
+nav .count[hidden]{display:none}
+.reqs{display:grid;gap:12px}
+.req{background:var(--panel);border:2px solid var(--line);border-radius:14px;padding:16px;display:grid;gap:10px}
+.req.new{border-color:#CC1F3F}
+.req h3{margin:0;font-size:19px}
+.req .meta{color:var(--soft);font-size:14px}
+.req ul{margin:0;padding:0;list-style:none;display:grid;gap:4px}
+.req li{display:flex;justify-content:space-between;gap:10px;border-bottom:1px dashed var(--line);padding:4px 0}
+.req li .short{color:var(--out);font-weight:700}
+.req .actions{display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end}
+.notif{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.notif[hidden]{display:none}
+.thumb{width:56px;height:56px;border-radius:10px;border:1px solid var(--line);background:#fff center/contain no-repeat;display:grid;place-items:center;font-size:11px;color:var(--soft);text-align:center;line-height:1.1}
+.ph-cell{display:flex;gap:8px;align-items:center}
+.ph-cell label{margin:0;font-weight:600;font-size:14px;border:1px solid var(--line);border-radius:8px;padding:8px 10px;cursor:pointer;min-height:36px;display:inline-flex;align-items:center}
+.ph-cell input{position:absolute;width:1px;height:1px;opacity:0}
+.ph-cell .x{border:0;background:none;color:var(--soft);font-size:13px;text-decoration:underline;padding:4px}
+.status{font-size:13px;font-weight:700;border-radius:99px;padding:2px 10px;background:var(--pale)}
+.status.declined{background:#f3d6da;color:#8a1428}
 #sync{font-size:13px;opacity:.85;flex-basis:100%}
 @media(min-width:760px){#sync{flex-basis:auto}}
 main{padding:18px max(3vw,14px) 40px;max-width:1400px;margin:0 auto}
@@ -139,6 +159,7 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
   <nav>
     <a href="#register" data-v="register">Register</a>
     <a href="#report" data-v="report">Report</a>
+    <a href="#requests" data-v="requests" class="admin-only">Requests<span class="count" id="reqCount" hidden></span></a>
     <a href="#items" data-v="items" class="admin-only">Setup</a>
   </nav>
   <div id="sync">Connecting…</div>
@@ -173,6 +194,21 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
     <div class="panel">
       <h2>All orders</h2>
       <table class="stack" id="orderTable"></table>
+    </div>
+  </section>
+
+  <section class="view" id="v-requests" hidden>
+    <div class="panel notif" id="notifPanel" hidden>
+      <div><h2 style="margin:0 0 4px">Get a notification for new requests</h2><div class="note" id="notifNote">Turn this on for each phone or tablet that fills requests.</div></div>
+      <button class="btn" style="background:var(--blue);color:#fff" id="notifOn">Turn on notifications</button>
+    </div>
+    <div class="panel">
+      <div class="ph"><h2>Open requests</h2><span class="note" id="openNote"></span></div>
+      <div class="reqs" id="openReqs"></div>
+    </div>
+    <div class="panel">
+      <h2>Recently handled</h2>
+      <table class="stack" id="doneReqs"></table>
     </div>
   </section>
 
@@ -232,12 +268,12 @@ const $=s=>document.querySelector(s);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num=v=>{const n=Number(v);return Number.isFinite(n)?n:0};
 const money=n=>'$'+n.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g,',');
-let items=[],depts=[],orders=[],cart={};
+let items=[],depts=[],orders=[],requests=[],cart={};
 
 /* ---------- storage (Netlify backend) ---------- */
 function setSync(t){$('#sync').textContent=t}
 function cleanDept(d){return{id:String(d.id||Math.random().toString(36).slice(2,9)),name:String(d.name||'Department'),code:String(d.code||'')}}
-function cleanItem(i){return{id:String(i.id||Math.random().toString(36).slice(2,9)),name:String(i.name||'Item'),kind:i.kind==='bag'?'bag':'addon',stock:Math.max(0,Math.round(num(i.stock))),cost:Math.max(0,num(i.cost))}}
+function cleanItem(i){return{id:String(i.id||Math.random().toString(36).slice(2,9)),name:String(i.name||'Item'),kind:i.kind==='bag'?'bag':'addon',stock:Math.max(0,Math.round(num(i.stock))),cost:Math.max(0,num(i.cost)),photo:Math.max(0,num(i.photo))}}
 let pin='';try{pin=localStorage.getItem('promo.pin')||''}catch(e){}
 async function api(path,opt={}){
   const r=await fetch('/api/'+path,{...opt,headers:{'content-type':'application/json','x-booth-pin':pin}});
@@ -256,9 +292,10 @@ async function refresh(){
   try{const s=await api('state');
     const its=(Array.isArray(s.items)?s.items:[]).map(cleanItem),ords=(Array.isArray(s.orders)?s.orders:[]).filter(o=>o&&Array.isArray(o.lines));
     const dps=(Array.isArray(s.departments)?s.departments:[]).map(cleanDept);
-    const sig=JSON.stringify([its,dps,ords.map(o=>o.id)]);
+    const rqs=(Array.isArray(s.requests)?s.requests:[]).filter(r=>r&&Array.isArray(r.lines));
+    const sig=JSON.stringify([its,dps,ords.map(o=>o.id),rqs.map(r=>r.id+r.status)]);
     const itemsChanged=JSON.stringify([its,dps])!==JSON.stringify([items,depts]);
-    items=its;depts=dps;orders=ords;
+    items=its;depts=dps;orders=ords;noteNewRequests(rqs);requests=rqs;
     if(sig!==lastSig){lastSig=sig;renderAll(itemsChanged)}
     setSync('Live: synced across devices · updated '+new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit',second:'2-digit'}));
   }catch(e){if(e.message!=='PIN')setSync('Can’t reach the server right now. Retrying…')}
@@ -397,8 +434,10 @@ let draft=[];
 function loadDraft(){draft=items.map(i=>({...i}))}
 function renderSetup(){
   const g=givenOut();
-  $('#itemTable').innerHTML=`<thead><tr><th>Item name</th><th>Type</th><th>Starting stock</th><th>Cost each ($)</th><th class="n">Given out</th><th></th></tr></thead><tbody>`+
-    draft.map((i,k)=>`<tr><td><input type="text" data-k="${k}" data-f="name" value="${esc(i.name)}" aria-label="Item name"></td>
+  $('#itemTable').innerHTML=`<thead><tr><th>Photo</th><th>Item name</th><th>Type</th><th>Starting stock</th><th>Cost each ($)</th><th class="n">Given out</th><th></th></tr></thead><tbody>`+
+    draft.map((i,k)=>`<tr><td><div class="ph-cell"><div class="thumb" ${i.photo?`style="background-image:url('${esc(photoUrl(i))}')"`:''}>${i.photo?'':'No photo'}</div>
+        <label>${i.photo?'Change':'Add photo'}<input type="file" accept="image/*" data-photo="${k}"></label>${i.photo?`<button class="x" data-unphoto="${k}">Remove</button>`:''}</div></td>
+      <td><input type="text" data-k="${k}" data-f="name" value="${esc(i.name)}" aria-label="Item name"></td>
       <td class="w"><select data-k="${k}" data-f="kind" aria-label="Type"><option value="bag" ${i.kind==='bag'?'selected':''}>Bag</option><option value="addon" ${i.kind!=='bag'?'selected':''}>Add-on</option></select></td>
       <td class="w"><input type="number" min="0" step="1" data-k="${k}" data-f="stock" value="${i.stock}" aria-label="Starting stock"></td>
       <td class="w"><input type="number" min="0" step="0.01" data-k="${k}" data-f="cost" value="${i.cost||''}" placeholder="0.00" aria-label="Cost each"></td>
@@ -406,7 +445,8 @@ function renderSetup(){
     (draft.length?'':'<tr><td>No items yet. Add your promo bag first.</td></tr>')+'</tbody>';
 }
 $('#itemTable').addEventListener('input',e=>{const t=e.target,k=t.dataset.k;if(k==null)return;const f=t.dataset.f;draft[k][f]=f==='stock'||f==='cost'?num(t.value):t.value;dirty=true});
-$('#itemTable').addEventListener('click',e=>{const b=e.target.closest('[data-rm]');if(b){draft.splice(+b.dataset.rm,1);dirty=true;renderSetup()}});
+$('#itemTable').addEventListener('change',e=>{const t=e.target;if(t.dataset.photo!=null&&t.files&&t.files[0])uploadPhoto(+t.dataset.photo,t.files[0])});
+$('#itemTable').addEventListener('click',e=>{const u=e.target.closest('[data-unphoto]');if(u){removePhoto(+u.dataset.unphoto);return}const b=e.target.closest('[data-rm]');if(b){draft.splice(+b.dataset.rm,1);dirty=true;renderSetup()}});
 $('#addItem').onclick=()=>{draft.push({id:Math.random().toString(36).slice(2,9),name:'',kind:draft.some(i=>i.kind==='bag')?'addon':'bag',stock:0,cost:0});dirty=true;renderSetup();
   const ins=document.querySelectorAll('#itemTable input[data-f=name]');ins[ins.length-1]?.focus()};
 let dirty=false;
@@ -438,21 +478,109 @@ $('#saveDepts').onclick=async()=>{
   catch(err){$('#deptErr').textContent='Couldn’t save. Check the connection and try again.'}
 };
 
+/* ---------- requests (admin) ---------- */
+let seenReqs=null;
+function noteNewRequests(rqs){
+  const open=rqs.filter(r=>r.status==='open');
+  if(seenReqs&&isAdmin){const fresh=open.filter(r=>!seenReqs.has(r.id));
+    if(fresh.length){toast(fresh.length===1?'New request from '+fresh[0].name:fresh.length+' new requests');try{navigator.vibrate&&navigator.vibrate(200)}catch(e){}}}
+  seenReqs=new Set(rqs.map(r=>r.id));
+  const n=open.length;$('#reqCount').textContent=n;$('#reqCount').hidden=!n;
+}
+const ago=t=>{const m=Math.round((Date.now()-t)/60000);return m<1?'just now':m<60?m+' min ago':new Date(t).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})};
+function renderRequests(){
+  const g=givenOut(),open=requests.filter(r=>r.status==='open').sort((a,b)=>num(a.ts)-num(b.ts));
+  $('#openNote').textContent=open.length?open.length+' waiting · oldest first':'';
+  $('#openReqs').innerHTML=open.length?open.map(r=>{
+    const lines=r.lines.map(l=>{const it=items.find(i=>i.id===l.id),lf=it?it.stock-(g[l.id]||0):0,short=!it||lf<num(l.qty);
+      return `<li><span>${esc(num(l.qty)+' × '+l.name)}</span><span class="${short?'short':'note'}">${it?(short?'Only '+lf+' left':lf+' left'):'Item removed'}</span></li>`}).join('');
+    const total=r.lines.reduce((t,l)=>t+num(l.qty),0);
+    return `<div class="req ${Date.now()-num(r.ts)<300000?'new':''}"><div><h3>${esc(r.name)}</h3><div class="meta">${esc(r.dept)}${r.deptCode?' · #'+esc(r.deptCode):''} · ${total} item${total===1?'':'s'} · ${esc(ago(num(r.ts)))}</div></div>
+      <ul>${lines}</ul><div class="actions"><button class="del" data-decline="${esc(r.id)}">Decline</button><button class="btn" style="background:var(--blue);color:#fff;min-width:160px" data-fulfill="${esc(r.id)}">Fulfill</button></div></div>`}).join('')
+    :'<p class="empty">No open requests.</p>';
+  const done=requests.filter(r=>r.status!=='open').sort((a,b)=>num(b.doneAt||b.ts)-num(a.doneAt||a.ts)).slice(0,30);
+  $('#doneReqs').innerHTML=`<thead><tr><th>Requested</th><th>Name</th><th>Department</th><th>Items</th><th>Status</th></tr></thead><tbody>`+
+    (done.map(r=>`<tr><td>${esc(new Date(num(r.ts)).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}))}</td><td>${esc(r.name)}</td><td>${esc(r.dept)}</td><td>${r.lines.map(l=>esc(num(l.qty)+' × '+l.name)).join(', ')}</td><td><span class="status ${esc(r.status)}">${r.status==='fulfilled'?'Fulfilled':'Declined'}</span></td></tr>`).join('')||'<tr><td>Nothing yet.</td></tr>')+'</tbody>';
+}
+async function reqAction(id,action,btn){
+  btn.disabled=true;
+  try{const r=await fetch('/api/requests/'+encodeURIComponent(id)+'/'+action,{method:'POST',headers:{'x-booth-pin':pin}});
+    if(r.status===401){showPin();return}
+    if(!r.ok){toast(await r.text().catch(()=>'Couldn’t update that request'));return}
+    toast(action==='fulfill'?'Fulfilled and charged to the department':'Request declined');await refresh();
+  }catch(e){toast('Couldn’t reach the server')}finally{btn.disabled=false}
+}
+document.addEventListener('click',e=>{
+  const f=e.target.closest('[data-fulfill]');if(f){reqAction(f.dataset.fulfill,'fulfill',f);return}
+  const d=e.target.closest('[data-decline]');if(!d)return;
+  if(!d.classList.contains('armed')){d.classList.add('armed');d.textContent='Tap to confirm';setTimeout(()=>{d.classList.remove('armed');d.textContent='Decline'},6000);return}
+  reqAction(d.dataset.decline,'decline',d);
+});
+
+/* ---------- notifications (admin) ---------- */
+function b64ToBytes(s){const p='='.repeat((4-s.length%4)%4),b=atob((s+p).replace(/-/g,'+').replace(/_/g,'/'));return Uint8Array.from(b,c=>c.charCodeAt(0))}
+const pushReady=isAdmin&&'serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window;
+async function notifState(){
+  if(!isAdmin)return;
+  const panel=$('#notifPanel');
+  if(!pushReady){panel.hidden=false;$('#notifOn').hidden=true;
+    $('#notifNote').textContent=/iPhone|iPad/.test(navigator.userAgent)?'On iPhone or iPad, add this page to the Home Screen first, then open it from there to turn on notifications.':'This browser can’t show notifications. New requests still appear here and on the Requests tab.';return}
+  const reg=await navigator.serviceWorker.register('/admin/sw.js',{scope:'/admin/'}).catch(()=>null);
+  const sub=reg&&await reg.pushManager.getSubscription().catch(()=>null);
+  if(sub&&Notification.permission==='granted'){panel.hidden=true;sendSub(sub);return}
+  panel.hidden=false;$('#notifOn').hidden=false;
+  if(Notification.permission==='denied')$('#notifNote').textContent='Notifications are blocked for this site. Allow them in the browser or device settings, then come back.';
+}
+async function sendSub(sub){try{await api('push/subscribe',{method:'POST',body:JSON.stringify({subscription:sub.toJSON()})})}catch(e){}}
+if(isAdmin)$('#notifOn').onclick=async()=>{
+  try{
+    const perm=await Notification.requestPermission();
+    if(perm!=='granted'){notifState();return}
+    const reg=await navigator.serviceWorker.register('/admin/sw.js',{scope:'/admin/'});await navigator.serviceWorker.ready;
+    const {publicKey}=await api('push/key');
+    const sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64ToBytes(publicKey)});
+    await api('push/subscribe',{method:'POST',body:JSON.stringify({subscription:sub.toJSON()})});
+    await api('push/test',{method:'POST'});
+    $('#notifPanel').hidden=true;toast('Notifications on. A test notification is on its way.');
+  }catch(e){if(e.message!=='PIN')toast('Couldn’t turn on notifications on this device')}
+};
+
+/* ---------- product photos (admin) ---------- */
+const photoUrl=i=>'/api/photos/'+encodeURIComponent(i.id)+'?v='+i.photo;
+function shrink(file){return new Promise((ok,bad)=>{const img=new Image(),u=URL.createObjectURL(file);
+  img.onload=()=>{const m=900,s=Math.min(1,m/Math.max(img.width,img.height)),c=document.createElement('canvas');c.width=Math.round(img.width*s);c.height=Math.round(img.height*s);
+    const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(u);c.toBlob(b=>b?ok(b):bad(new Error('encode')),'image/jpeg',.85)};
+  img.onerror=()=>{URL.revokeObjectURL(u);bad(new Error('read'))};img.src=u})}
+async function uploadPhoto(k,file){
+  const it=draft[k];if(!it)return;
+  if(!items.some(i=>i.id===it.id)){toast('Save changes first, then add the photo');return}
+  try{toast('Uploading photo…');const blob=await shrink(file);
+    const r=await fetch('/api/photos/'+encodeURIComponent(it.id),{method:'PUT',headers:{'content-type':'image/jpeg','x-booth-pin':pin},body:blob});
+    if(r.status===401){showPin();return}if(!r.ok)throw new Error(await r.text());
+    const {photo}=await r.json();it.photo=photo;const s=items.find(i=>i.id===it.id);if(s)s.photo=photo;renderSetup();toast('Photo saved');
+  }catch(e){toast('Couldn’t upload that photo. Try a JPEG or PNG.')}
+}
+async function removePhoto(k){
+  const it=draft[k];if(!it)return;
+  try{const r=await fetch('/api/photos/'+encodeURIComponent(it.id),{method:'DELETE',headers:{'x-booth-pin':pin}});if(!r.ok&&r.status!==204)throw 0;
+    it.photo=0;const s=items.find(i=>i.id===it.id);if(s)s.photo=0;renderSetup();toast('Photo removed')}catch(e){toast('Couldn’t remove the photo')}
+}
+
 /* ---------- shell ---------- */
 let tt;function toast(t){const el=$('#toast');el.textContent=t;el.hidden=false;clearTimeout(tt);tt=setTimeout(()=>el.hidden=true,2600)}
-const isAdmin=document.body.dataset.mode==='admin',views=isAdmin?['register','report','items']:['register','report'];
+const isAdmin=document.body.dataset.mode==='admin',views=isAdmin?['register','report','requests','items']:['register','report'];
 function view(){const v=views.includes(location.hash.slice(1))?location.hash.slice(1):(document.body.dataset.start||'register');
-  for(const s of ['register','report','items'])$('#v-'+s).hidden=s!==v;
+  for(const s of ['register','report','requests','items'])$('#v-'+s).hidden=s!==v;
   if(location.hash==='#items'&&!isAdmin)history.replaceState(null,'','#register');
   document.querySelectorAll('nav a').forEach(a=>a.toggleAttribute('aria-current',a.dataset.v===v)&&a.setAttribute('aria-current','page'));
-  if(v==='items'){if(!dirty){loadDraft();renderSetup()}if(!ddirty){loadDeptDraft();renderDeptSetup()}}if(v==='report')renderReport()}
+  if(v==='items'){if(!dirty){loadDraft();renderSetup()}if(!ddirty){loadDeptDraft();renderDeptSetup()}}if(v==='report')renderReport();if(v==='requests')renderRequests()}
 function renderAll(itemsChanged){
   for(const id in cart)if(!items.some(i=>i.id===id))delete cart[id];
-  renderKeys();renderTicket();if(!$('#v-report').hidden)renderReport();
+  renderKeys();renderTicket();if(!$('#v-report').hidden)renderReport();if(!$('#v-requests').hidden)renderRequests();
   if(itemsChanged&&!$('#v-items').hidden){if(!dirty){loadDraft();renderSetup()}if(!ddirty){loadDeptDraft();renderDeptSetup()}}
 }
 addEventListener('hashchange',view);view();renderAll(true);
-start();
+start();notifState();
 }
 </script>
 </body>

@@ -1,0 +1,29 @@
+{
+  "id": "/request/",
+  "name": "Request Promos",
+  "short_name": "Request Promos",
+  "start_url": "/request/",
+  "scope": "/request/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#eef3f8",
+  "theme_color": "#1F4E79",
+  "icons": [
+    {
+      "src": "/request/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/request/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "/request/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
