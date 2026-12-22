@@ -1,7 +1,7 @@
 import type { Config, Context } from "@netlify/functions"
 import { generateVAPIDKeys, sendNotification } from "web-push"
 import {
-  cleanDept, cleanItem, cleanPerson, givenOut, newId, num, personKey, pinOk, readAll, readDepts, readItems, readPeople,
+  cleanDept, cleanItem, cleanLocation, cleanPerson, givenOut, moveTotals, readLocations, newId, num, personKey, pinOk, readAll, readDepts, readItems, readPeople,
   rememberPerson, safeId, store, str,
 } from "../lib/common.mts"
 
@@ -62,19 +62,20 @@ export default async (req: Request, context: Context) => {
   try {
     // Everything the register and admin apps show.
     if (req.method === "GET" && route === "state") {
-      const [items, departments, orders, requests, people] = await Promise.all([
-        readItems(), readDepts(), readAll("orders/"), readAll("requests/"), readPeople(),
+      const [items, departments, orders, requests, people, locations, moves] = await Promise.all([
+        readItems(), readDepts(), readAll("orders/"), readAll("requests/"), readPeople(), readLocations(), readAll("moves/"),
       ])
-      return Response.json({ items, departments, orders, requests, people }, { headers: { "cache-control": "no-store" } })
+      return Response.json({ items, departments, orders, requests, people, locations, moves }, { headers: { "cache-control": "no-store" } })
     }
 
     // What the request kiosk needs: products with how many are left, and departments. No orders.
     if (req.method === "GET" && route === "catalog") {
-      const [items, departments, orders, people] = await Promise.all([readItems(), readDepts(), readAll("orders/"), readPeople()])
+      const [items, departments, orders, people, moves] = await Promise.all([readItems(), readDepts(), readAll("orders/"), readPeople(), readAll("moves/")])
       const g = givenOut(orders)
+      const { netOut } = moveTotals(moves)
       return Response.json(
         {
-          items: items.map((i) => ({ id: i.id, name: i.name, kind: i.kind, photo: i.photo, left: i.stock - (g[i.id] ?? 0) })),
+          items: items.map((i) => ({ id: i.id, name: i.name, kind: i.kind, photo: i.photo, left: i.stock - (g[i.id] ?? 0) - (netOut[i.id] ?? 0) })),
           departments,
           people: people.map(({ id, name, dept, deptCode }) => ({ id, name, dept, deptCode })),
         },
@@ -99,6 +100,40 @@ export default async (req: Request, context: Context) => {
       const departments = body.departments.map(cleanDept)
       await s.setJSON("departments", departments)
       return Response.json({ departments })
+    }
+
+    // ---------- locations and stock moves ----------
+    if (req.method === "PUT" && route === "locations") {
+      const body = await req.json()
+      if (!Array.isArray(body?.locations) || body.locations.length > 30) return new Response("Bad locations", { status: 400 })
+      const locations = body.locations.map(cleanLocation)
+      await s.setJSON("locations", locations)
+      return Response.json({ locations })
+    }
+
+    if (req.method === "POST" && route === "moves") {
+      const body = await req.json()
+      const kind = ["in", "used", "return"].includes(body?.kind) ? body.kind : ""
+      const qty = Math.round(num(body?.qty))
+      const [items, locations, orders, moves] = await Promise.all([readItems(), readLocations(), readAll("orders/"), readAll("moves/")])
+      const item = items.find((i) => i.id === safeId(body?.item))
+      const loc = locations.find((l) => l.id === safeId(body?.loc))
+      if (!kind || !item || !loc || qty < 1 || qty > 9999) return new Response("Bad move", { status: 400 })
+      const { netOut, onHand } = moveTotals(moves)
+      const atBooth = item.stock - (givenOut(orders)[item.id] ?? 0) - (netOut[item.id] ?? 0)
+      const here = onHand[loc.id]?.[item.id] ?? 0
+      if (kind === "in" && qty > atBooth) return new Response(`Only ${Math.max(0, atBooth)} ${item.name} left at the booth`, { status: 409 })
+      if (kind !== "in" && qty > here) return new Response(`Only ${Math.max(0, here)} ${item.name} at ${loc.name}`, { status: 409 })
+      const id = newId()
+      const move = { ts: Date.now(), loc: loc.id, item: item.id, name: item.name, qty, kind, note: str(body?.note, 80) }
+      await s.setJSON(`moves/${id}`, move, { onlyIfNew: true })
+      return Response.json({ id, ...move }, { status: 201 })
+    }
+
+    const delMove = route.match(/^moves\/([\w-]+)$/)
+    if (req.method === "DELETE" && delMove) {
+      await s.delete(`moves/${delMove[1]}`)
+      return new Response(null, { status: 204 })
     }
 
     if (req.method === "PUT" && route === "people") {
@@ -206,13 +241,14 @@ export default async (req: Request, context: Context) => {
       }
 
       // fulfill: check stock, claim the request, then record the order
-      const [items, orders] = await Promise.all([readItems(), readAll("orders/")])
+      const [items, orders, moves] = await Promise.all([readItems(), readAll("orders/"), readAll("moves/")])
       const g = givenOut(orders)
+      const { netOut } = moveTotals(moves)
       const lines = cleanLines(request.lines, items)
       if (!lines.length) return new Response("None of these items exist any more", { status: 400 })
       const short = lines.filter((l) => {
         const it = items.find((i) => i.id === l.id)!
-        return it.stock - (g[l.id] ?? 0) < l.qty
+        return it.stock - (g[l.id] ?? 0) - (netOut[l.id] ?? 0) < l.qty
       })
       if (short.length) return new Response(`Not enough left: ${short.map((l) => l.name).join(", ")}`, { status: 409 })
       const orderId = newId()
@@ -259,7 +295,7 @@ export default async (req: Request, context: Context) => {
 }
 
 export const config: Config = {
-  path: ["/api/state", "/api/catalog", "/api/items", "/api/departments", "/api/people", "/api/orders", "/api/orders/*", "/api/requests", "/api/requests/*", "/api/push/*"],
+  path: ["/api/state", "/api/catalog", "/api/items", "/api/departments", "/api/people", "/api/locations", "/api/moves", "/api/moves/*", "/api/orders", "/api/orders/*", "/api/requests", "/api/requests/*", "/api/push/*"],
   // Slows down PIN guessing; leaves room for several devices polling on one network.
   rateLimit: { windowLimit: 300, windowSize: 60, aggregateBy: ["ip", "domain"] },
 }

@@ -128,6 +128,24 @@ input[type=text],input[type=number],select{width:100%;font-size:18px;padding:12p
 .scanmsg{margin:6px 0 0;color:var(--soft);font-size:14px;min-height:1.3em}
 .people{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .people[hidden]{display:none}
+.loc-head{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.loc-head h2{margin:0;font-size:clamp(24px,3vw,32px)}
+.loc-rows{display:grid;gap:10px}
+.loc-row{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 14px;display:grid;grid-template-columns:56px minmax(0,1fr) auto auto;gap:10px 16px;align-items:center}
+.loc-row .nm{font-weight:700;font-size:17px;line-height:1.2}
+.loc-row .sub{font-size:13px;color:var(--soft)}
+.loc-row .have{text-align:center;min-width:76px}
+.loc-row .have b{display:block;font-size:28px;line-height:1;font-variant-numeric:tabular-nums;color:var(--blue)}
+:root[data-theme=dark] .loc-row .have b{color:#8fc1ee}
+.loc-row .have span{font-size:12px;color:var(--soft)}
+.loc-row .acts{display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+.loc-row .acts input{width:64px;min-height:44px;font-size:17px;text-align:center;padding:6px}
+.loc-row .acts button{border:1px solid var(--line);background:var(--bg);border-radius:10px;min-height:44px;padding:0 12px;font-weight:700}
+.loc-row .acts button.in{background:var(--blue);border-color:var(--blue);color:#fff}
+.loc-row .acts button:disabled{opacity:.4;cursor:not-allowed}
+@media(max-width:700px){.loc-row{grid-template-columns:48px minmax(0,1fr) auto}.loc-row .acts{grid-column:1/-1;justify-content:flex-start}}
+.mv-kind{font-size:12px;font-weight:800;border-radius:99px;padding:2px 9px;background:var(--pale)}
+.mv-kind.used{background:#f3e3c9;color:#7a4a00}.mv-kind.return{background:#e2e6ea;color:#33414f}
 .autosave{font-size:14px;font-weight:600;color:var(--soft);min-width:150px;text-align:right}
 .autosave.busy{color:var(--mid)}.autosave.err{color:var(--out)}
 .pp{border:1px solid var(--line);background:var(--bg);border-radius:999px;padding:6px 12px;min-height:40px;font-weight:700;font-size:15px;display:inline-flex;align-items:baseline;gap:6px}
@@ -172,6 +190,7 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
     <a href="#register" data-v="register">Register</a>
     <a href="#report" data-v="report">Report</a>
     <a href="#requests" data-v="requests" class="admin-only">Requests<span class="count" id="reqCount" hidden></span></a>
+    <span id="locNav" class="admin-only" style="display:contents"></span>
     <a href="#items" data-v="items" class="admin-only">Setup</a>
   </nav>
   <div id="sync">Connecting…</div>
@@ -225,6 +244,15 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
     </div>
   </section>
 
+  <section class="view" id="v-loc" hidden>
+    <div class="loc-head"><div><h2 id="locTitle"></h2><div class="note" id="locNote"></div></div></div>
+    <div class="loc-rows" id="locRows"></div>
+    <div class="panel" style="margin-top:18px">
+      <h2>Recent activity</h2>
+      <table class="stack" id="locLog"></table>
+    </div>
+  </section>
+
   <section class="view" id="v-items" hidden>
     <div class="panel">
       <div class="ph"><h2>Items and starting stock</h2>
@@ -241,6 +269,13 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
       <p class="note">These are the buttons shown at checkout. The number is optional and goes on the report and Excel file for charge-backs.</p>
       <table class="stack setup" id="deptTable2"></table>
       <p class="err" id="deptErr"></p>
+    </div>
+    <div class="panel">
+      <div class="ph"><h2>Locations</h2>
+        <div class="row"><button class="btn" id="addLoc">Add location</button><span class="autosave" id="locsSave" aria-live="polite">All changes saved</span></div>
+      </div>
+      <p class="note">Places besides the booth where promos are kept, like the front desk or meeting rooms. Each gets its own tab. Changes save automatically.</p>
+      <table class="stack setup" id="locTable"></table>
     </div>
     <div class="panel">
       <div class="ph"><h2>People</h2>
@@ -298,7 +333,7 @@ const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const num=v=>{const n=Number(v);return Number.isFinite(n)?n:0};
 const money=n=>'$'+n.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g,',');
 const isAdmin=document.body.dataset.mode==='admin';
-let items=[],depts=[],orders=[],requests=[],people=[],cart={};
+let items=[],depts=[],orders=[],requests=[],people=[],locations=[],moves=[],cart={};
 
 /* ---------- storage (Netlify backend) ---------- */
 function setSync(t){$('#sync').textContent=t}
@@ -325,9 +360,12 @@ async function refresh(){
     const dps=(Array.isArray(s.departments)?s.departments:[]).map(cleanDept);
     const rqs=(Array.isArray(s.requests)?s.requests:[]).filter(r=>r&&Array.isArray(r.lines));
     const ppl=(Array.isArray(s.people)?s.people:[]).map(x=>({id:String(x.id),name:String(x.name||''),dept:String(x.dept||''),deptCode:String(x.deptCode||''),count:num(x.count),lastUsed:num(x.lastUsed)})).filter(x=>x.name);
-    const sig=JSON.stringify([its,dps,ords.map(o=>o.id),rqs.map(r=>r.id+r.status),ppl]);
-    const itemsChanged=JSON.stringify([its,dps,ppl])!==JSON.stringify([items,depts,people]);
-    items=its;depts=dps;orders=ords;people=ppl;noteNewRequests(rqs);requests=rqs;
+    const locs=(Array.isArray(s.locations)?s.locations:[]).map(l=>({id:String(l.id),name:String(l.name||'Location')}));
+    const mvs=(Array.isArray(s.moves)?s.moves:[]).filter(m=>m&&m.item&&m.loc).map(m=>({id:String(m.id),ts:num(m.ts),loc:String(m.loc),item:String(m.item),name:String(m.name||''),qty:Math.max(0,Math.round(num(m.qty))),kind:String(m.kind)}));
+    const sig=JSON.stringify([its,dps,ords.map(o=>o.id),rqs.map(r=>r.id+r.status),ppl,locs,mvs.map(m=>m.id)]);
+    const itemsChanged=JSON.stringify([its,dps,ppl,locs])!==JSON.stringify([items,depts,people,locations]);
+    const locsChanged=JSON.stringify(locs)!==JSON.stringify(locations);
+    items=its;depts=dps;orders=ords;people=ppl;locations=locs;moves=mvs;if(locsChanged){renderLocNav();view()}noteNewRequests(rqs);requests=rqs;
     if(sig!==lastSig){lastSig=sig;renderAll(itemsChanged)}
     setSync('Live: synced across devices · updated '+new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit',second:'2-digit'}));
   }catch(e){if(e.message!=='PIN')setSync('Can’t reach the server right now. Retrying…')}
@@ -339,7 +377,14 @@ async function delOrder(id){await api('orders/'+encodeURIComponent(id),{method:'
 
 /* ---------- derived ---------- */
 function givenOut(){const g={};for(const o of orders)for(const l of o.lines)g[l.id]=(g[l.id]||0)+num(l.qty);return g}
-function left(id,g){const it=items.find(i=>i.id===id);return it?it.stock-(g[id]||0):0}
+// Stock moved to locations: netOut = brought in minus returned (per item); onHand per location; used per item.
+function moveTotals(){const netOut={},onHand={},used={};
+  for(const m of moves){const loc=onHand[m.loc]||(onHand[m.loc]={});
+    if(m.kind==='in'){netOut[m.item]=(netOut[m.item]||0)+m.qty;loc[m.item]=(loc[m.item]||0)+m.qty}
+    else if(m.kind==='return'){netOut[m.item]=(netOut[m.item]||0)-m.qty;loc[m.item]=(loc[m.item]||0)-m.qty}
+    else if(m.kind==='used'){loc[m.item]=(loc[m.item]||0)-m.qty;used[m.item]=(used[m.item]||0)+m.qty}}
+  return{netOut,onHand,used}}
+function left(id,g){const it=items.find(i=>i.id===id);return it?it.stock-(g[id]||0)-(moveTotals().netOut[id]||0):0}
 const sorted=()=>[...items].sort((a,b)=>(a.kind==='bag'?0:1)-(b.kind==='bag'?0:1));
 
 /* ---------- register ---------- */
@@ -454,9 +499,10 @@ function renderReport(){
     rows.map(r=>`<tr><td><b>${esc(r.dept)}</b></td><td>${esc(r.code)}</td><td class="n">${r.orders}</td>${cols.map(c=>`<td class="n">${r.qty[c.id]||''}</td>`).join('')}<td class="n"><b>${r.items}</b></td>${hasCost?`<td class="n"><b>${money(r.cost)}</b></td>`:''}</tr>`).join('')+'</tbody>'
     :'<tbody><tr><td class="empty">No orders yet.</td></tr></tbody>';
   $('#costNote').textContent=hasCost?'Charges use the cost each that was set when the order was checked out.':(isAdmin?'Add a cost each on Setup to see dollar charge-backs.':'Dollar charge-backs show once costs are added in the admin app.');
-  $('#invTable').innerHTML=`<thead><tr><th>Item</th><th class="n">Starting</th><th class="n">Given out</th><th class="n">Left</th><th>Level</th></tr></thead><tbody>`+
-    (sorted().map(i=>{const out=g[i.id]||0,l=i.stock-out,p=i.stock?Math.max(0,Math.min(100,l/i.stock*100)):0;
-      return `<tr><td>${esc(i.name)}</td><td class="n">${i.stock}</td><td class="n">${out}</td><td class="n"><b>${l}</b></td><td><div class="bar"><i class="${p<=10?'low':''}" style="width:${p}%"></i></div></td></tr>`}).join('')||'<tr><td>No items yet.</td></tr>')+'</tbody>';
+  const mt=moveTotals();
+  $('#invTable').innerHTML=`<thead><tr><th>Item</th><th class="n">Starting</th><th class="n">Given out at booth</th>${locations.map(l=>`<th class="n">At ${esc(l.name)}</th>`).join('')}<th class="n">Used at locations</th><th class="n">Left at booth</th><th>Level</th></tr></thead><tbody>`+
+    (sorted().map(i=>{const out=g[i.id]||0,l=left(i.id,g),p=i.stock?Math.max(0,Math.min(100,l/i.stock*100)):0;
+      return `<tr><td>${esc(i.name)}</td><td class="n">${i.stock}</td><td class="n">${out}</td>${locations.map(lc=>`<td class="n">${(mt.onHand[lc.id]||{})[i.id]||0}</td>`).join('')}<td class="n">${mt.used[i.id]||0}</td><td class="n"><b>${l}</b></td><td><div class="bar"><i class="${p<=10?'low':''}" style="width:${p}%"></i></div></td></tr>`}).join('')||'<tr><td>No items yet.</td></tr>')+'</tbody>';
   const os=[...orders].sort((a,b)=>num(b.ts)-num(a.ts));
   $('#orderTable').innerHTML=`<thead><tr><th>Time</th><th>Department</th><th>Items</th><th>Note</th><th></th></tr></thead><tbody>`+
     (os.map(o=>`<tr><td>${esc(new Date(num(o.ts)).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}))}</td><td><b>${esc(o.dept)}</b>${o.deptCode?' #'+esc(o.deptCode):''}</td><td>${o.lines.map(l=>esc(num(l.qty)+' × '+l.name)).join(', ')}</td><td>${esc(o.note||'')}</td><td><button class="del" data-del="${esc(o.id)}">Delete</button></td></tr>`).join('')||'<tr><td>No orders yet.</td></tr>')+'</tbody>';
@@ -475,12 +521,16 @@ $('#xlsx').onclick=async()=>{
   s1.push(['Total','',orders.length,...cols.map(c=>rows.reduce((s,r)=>s+(r.qty[c.id]||0),0)),rows.reduce((s,r)=>s+r.items,0),+rows.reduce((s,r)=>s+r.cost,0).toFixed(2)]);
   const s2=[['Order time','Department','Dept #','Name / note','Item','Qty','Cost each ($)','Line charge ($)']];
   for(const o of [...orders].sort((a,b)=>num(a.ts)-num(b.ts)))for(const l of o.lines)s2.push([new Date(num(o.ts)),String(o.dept),String(o.deptCode||depts.find(x=>x.name===o.dept)?.code||''),o.note||'',l.name,num(l.qty),num(l.cost),+(num(l.qty)*num(l.cost)).toFixed(2)]);
-  const s3=[['Item','Type','Starting','Given out','Left'],...sorted().map(i=>[i.name,i.kind==='bag'?'Bag':'Add-on',i.stock,g[i.id]||0,i.stock-(g[i.id]||0)])];
+  const mt=moveTotals();
+  const s3=[['Item','Type','Starting','Given out at booth',...locations.map(l=>'At '+l.name),'Used at locations','Left at booth'],...sorted().map(i=>[i.name,i.kind==='bag'?'Bag':'Add-on',i.stock,g[i.id]||0,...locations.map(l=>(mt.onHand[l.id]||{})[i.id]||0),mt.used[i.id]||0,left(i.id,g)])];
+  const s4=[['Date and time','Location','Item','What happened','Qty'],...[...moves].sort((a,b)=>a.ts-b.ts).map(m=>[new Date(m.ts),locations.find(l=>l.id===m.loc)?.name||m.loc,m.name||items.find(i=>i.id===m.item)?.name||m.item,{in:'Brought from booth',used:'Used',return:'Returned to booth'}[m.kind]||m.kind,m.qty])];
   const add=(data,name,w)=>{const ws=XLSX.utils.aoa_to_sheet(data,{cellDates:true});ws['!cols']=w.map(x=>({wch:x}));XLSX.utils.book_append_sheet(wb,ws,name);return ws};
   add(s1,'Charge-backs',[18,10,8,...cols.map(c=>Math.max(10,c.name.length+2)),12,12]);
   const w2=add(s2,'All orders',[20,18,10,22,24,6,14,15]);
   for(let r=1;r<s2.length;r++){const c=w2[XLSX.utils.encode_cell({r,c:0})];if(c)c.z='mmm d, yyyy h:mm AM/PM'}
-  add(s3,'Inventory',[26,10,10,10,10]);
+  add(s3,'Inventory',[26,10,10,14,...locations.map(()=>14),14,12]);
+  const w4=add(s4,'Location activity',[20,18,26,20,6]);
+  for(let r=1;r<s4.length;r++){const c=w4[XLSX.utils.encode_cell({r,c:0})];if(c)c.z='mmm d, yyyy h:mm AM/PM'}
   const buf=XLSX.write(wb,{bookType:'xlsx',type:'array'});
   const name='promo-chargebacks-'+new Date().toISOString().slice(0,10)+'.xlsx';
   const url=URL.createObjectURL(new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
@@ -505,7 +555,7 @@ function makeSaver(statusId,save,onClean){
   return{touch(delay=900){edits++;st('Unsaved changes…','busy');clearTimeout(timer);timer=setTimeout(run,delay)}};
 }
 const editing=sel=>{const a=document.activeElement;return!!(a&&a.closest&&a.closest(sel)&&a.matches('input,select,textarea'))};
-addEventListener('beforeunload',e=>{if(dirty||ddirty||pdirty){e.preventDefault();e.returnValue=''}});
+addEventListener('beforeunload',e=>{if(dirty||ddirty||pdirty||ldirty){e.preventDefault();e.returnValue=''}});
 
 /* ---------- setup ---------- */
 let draft=[];
@@ -579,6 +629,63 @@ const peopleSaver=makeSaver('peopleSave',async()=>{
   if(r&&Array.isArray(r.people))for(const d of pdraft){const m=r.people.find(x=>norm(x.name)===norm(d.name));if(m)d.id=m.id}
 },()=>{pdirty=false});
 
+/* ---------- locations (admin) ---------- */
+const locView=()=>{const m=location.hash.match(/^#loc-([\w-]+)$/);return m&&locations.find(l=>l.id===m[1])};
+function renderLocNav(){$('#locNav').innerHTML=locations.map(l=>`<a href="#loc-${esc(l.id)}" data-v="loc-${esc(l.id)}">${esc(l.name)}</a>`).join('')}
+const KIND={in:'Brought from booth',used:'Used',return:'Returned to booth'};
+function renderLoc(){
+  const loc=locView();if(!loc)return;
+  const g=givenOut(),mt=moveTotals(),here=mt.onHand[loc.id]||{};
+  const total=Object.values(here).reduce((t,q)=>t+q,0);
+  $('#locTitle').textContent=loc.name;
+  $('#locNote').textContent=total?total+' item'+(total===1?'':'s')+' on hand here. Bringing items here takes them out of the booth count.':'Nothing here yet. Use “Bring from booth” to stock it.';
+  const keep={};document.querySelectorAll('#locRows input[data-q]').forEach(i=>keep[i.dataset.q]=i.value);
+  $('#locRows').innerHTML=sorted().map(i=>{const h=here[i.id]||0,b=left(i.id,g),q=keep[i.id]||'1';
+    return `<div class="loc-row"><div class="thumb" ${i.photo?`style="background-image:url('${esc(photoUrl(i))}')"`:''}>${i.photo?'':''}</div>
+      <div><div class="nm">${esc(i.name)}</div><div class="sub">${b} left at the booth${mt.used[i.id]?` · ${mt.used[i.id]} used across locations`:''}</div></div>
+      <div class="have"><b>${h}</b><span>on hand</span></div>
+      <div class="acts"><input type="number" min="1" step="1" inputmode="numeric" value="${esc(q)}" data-q="${esc(i.id)}" aria-label="How many of ${esc(i.name)}">
+        <button class="in" data-mv="in" data-it="${esc(i.id)}" ${b<1?'disabled':''}>Bring from booth</button>
+        <button data-mv="used" data-it="${esc(i.id)}" ${h<1?'disabled':''}>Used</button>
+        <button data-mv="return" data-it="${esc(i.id)}" ${h<1?'disabled':''}>Return</button></div></div>`}).join('')||'<p class="empty">Add products in Setup first.</p>';
+  const log=moves.filter(m=>m.loc===loc.id).sort((a,b)=>b.ts-a.ts).slice(0,40);
+  $('#locLog').innerHTML=`<thead><tr><th>When</th><th>Item</th><th>What happened</th><th class="n">Qty</th><th></th></tr></thead><tbody>`+
+    (log.map(m=>`<tr><td>${esc(new Date(m.ts).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}))}</td><td>${esc(m.name||items.find(i=>i.id===m.item)?.name||'')}</td><td><span class="mv-kind ${esc(m.kind)}">${esc(KIND[m.kind]||m.kind)}</span></td><td class="n">${m.qty}</td><td><button class="del" data-undo="${esc(m.id)}">Undo</button></td></tr>`).join('')||'<tr><td>No activity yet.</td></tr>')+'</tbody>';
+}
+document.addEventListener('click',async e=>{
+  const b=e.target.closest('[data-mv]');
+  if(b){const loc=locView();if(!loc)return;const it=b.dataset.it,inp=document.querySelector(`#locRows input[data-q="${CSS.escape(it)}"]`);
+    const qty=Math.max(1,Math.round(num(inp&&inp.value)||1));b.disabled=true;
+    try{const r=await fetch('/api/moves',{method:'POST',headers:{'content-type':'application/json','x-booth-pin':pin},body:JSON.stringify({loc:loc.id,item:it,qty,kind:b.dataset.mv})});
+      if(r.status===401){showPin();return}if(!r.ok){toast(await r.text().catch(()=>'Couldn’t save that'));return}
+      const name=items.find(i=>i.id===it)?.name||'';toast({in:`Brought ${qty} ${name} to ${loc.name}`,used:`${qty} ${name} marked used`,return:`Returned ${qty} ${name} to the booth`}[b.dataset.mv]);
+      if(inp)inp.value='1';await refresh();
+    }catch(err){toast('Couldn’t reach the server')}finally{b.disabled=false}
+    return}
+  const u=e.target.closest('[data-undo]');if(!u)return;
+  if(!u.classList.contains('armed')){u.classList.add('armed');u.textContent='Tap to confirm';setTimeout(()=>{u.classList.remove('armed');u.textContent='Undo'},6000);return}
+  u.disabled=true;
+  try{const r=await fetch('/api/moves/'+encodeURIComponent(u.dataset.undo),{method:'DELETE',headers:{'x-booth-pin':pin}});if(r.status===401){showPin();return}toast('Undone');await refresh()}catch(err){toast('Couldn’t undo that')}finally{u.disabled=false}
+});
+
+/* ---------- locations (setup) ---------- */
+let ldraft=[],ldirty=false;
+function loadLocDraft(){ldraft=locations.map(l=>({...l}))}
+function renderLocSetup(){
+  const mt=moveTotals();
+  $('#locTable').innerHTML=`<thead><tr><th>Location name</th><th class="n">On hand</th><th></th></tr></thead><tbody>`+
+    ldraft.map((l,k)=>{const n=Object.values(mt.onHand[l.id]||{}).reduce((t,q)=>t+q,0);
+      return `<tr><td><input type="text" data-lk="${k}" value="${esc(l.name)}" aria-label="Location name"></td><td class="n">${n}</td><td><button class="del" data-lrm="${k}" ${n>0?'disabled title="Return or use its stock first"':''}>Remove</button></td></tr>`}).join('')+
+    (ldraft.length?'':'<tr><td>No locations. Add one to get a tab for it.</td></tr>')+'</tbody>';
+}
+const locSaver=makeSaver('locsSave',async()=>{
+  const list=ldraft.filter(l=>String(l.name).trim()).map(l=>({id:l.id,name:String(l.name).trim()}));
+  await api('locations',{method:'PUT',body:JSON.stringify({locations:list})});locations=list;renderLocNav();
+},()=>{ldirty=false});
+$('#locTable').addEventListener('input',e=>{const t=e.target,k=t.dataset.lk;if(k==null)return;ldraft[k].name=t.value;ldirty=true;locSaver.touch()});
+$('#locTable').addEventListener('click',e=>{const b=e.target.closest('[data-lrm]');if(b&&!b.disabled){ldraft.splice(+b.dataset.lrm,1);ldirty=true;renderLocSetup();locSaver.touch(0)}});
+$('#addLoc').onclick=()=>{ldraft.push({id:Math.random().toString(36).slice(2,9),name:''});ldirty=true;renderLocSetup();const ins=document.querySelectorAll('#locTable input');ins[ins.length-1]?.focus()};
+
 /* ---------- requests (admin) ---------- */
 let seenReqs=null;
 function noteNewRequests(rqs){
@@ -593,7 +700,7 @@ function renderRequests(){
   const g=givenOut(),open=requests.filter(r=>r.status==='open').sort((a,b)=>num(a.ts)-num(b.ts));
   $('#openNote').textContent=open.length?open.length+' waiting · oldest first':'';
   $('#openReqs').innerHTML=open.length?open.map(r=>{
-    const lines=r.lines.map(l=>{const it=items.find(i=>i.id===l.id),lf=it?it.stock-(g[l.id]||0):0,short=!it||lf<num(l.qty);
+    const lines=r.lines.map(l=>{const it=items.find(i=>i.id===l.id),lf=it?left(l.id,g):0,short=!it||lf<num(l.qty);
       return `<li><span>${esc(num(l.qty)+' × '+l.name)}</span><span class="${short?'short':'note'}">${it?(short?'Only '+lf+' left':lf+' left'):'Item removed'}</span></li>`}).join('');
     const total=r.lines.reduce((t,l)=>t+num(l.qty),0);
     return `<div class="req ${Date.now()-num(r.ts)<300000?'new':''}"><div><h3>${esc(r.name)}</h3><div class="meta">${esc(r.dept)}${r.deptCode?' · #'+esc(r.deptCode):''} · ${total} item${total===1?'':'s'} · ${esc(ago(num(r.ts)))}</div></div>
@@ -683,15 +790,15 @@ async function removePhoto(k){
 /* ---------- shell ---------- */
 let tt;function toast(t){const el=$('#toast');el.textContent=t;el.hidden=false;clearTimeout(tt);tt=setTimeout(()=>el.hidden=true,2600)}
 const views=isAdmin?['register','report','requests','items']:['register','report'];
-function view(){const v=views.includes(location.hash.slice(1))?location.hash.slice(1):(document.body.dataset.start||'register');
-  for(const s of ['register','report','requests','items'])$('#v-'+s).hidden=s!==v;
+function view(){const h=location.hash.slice(1),lv=isAdmin&&locView();const v=lv?'loc':views.includes(h)?h:(document.body.dataset.start||'register');
+  for(const s of ['register','report','requests','items','loc'])$('#v-'+s).hidden=s!==v;
   if(location.hash==='#items'&&!isAdmin)history.replaceState(null,'','#register');
-  document.querySelectorAll('nav a').forEach(a=>a.toggleAttribute('aria-current',a.dataset.v===v)&&a.setAttribute('aria-current','page'));
-  if(v==='items'){if(!dirty){loadDraft();renderSetup()}if(!ddirty){loadDeptDraft();renderDeptSetup()}if(!pdirty){loadPeopleDraft();renderPeopleSetup()}}if(v==='report')renderReport();if(v==='requests')renderRequests()}
+  const cur=v==='loc'?h:v;document.querySelectorAll('nav a').forEach(a=>a.toggleAttribute('aria-current',a.dataset.v===cur)&&a.setAttribute('aria-current','page'));
+  if(v==='items'){if(!dirty){loadDraft();renderSetup()}if(!ddirty){loadDeptDraft();renderDeptSetup()}if(!pdirty){loadPeopleDraft();renderPeopleSetup()}if(!ldirty){loadLocDraft();renderLocSetup()}}if(v==='loc')renderLoc();if(v==='report')renderReport();if(v==='requests')renderRequests()}
 function renderAll(itemsChanged){
   for(const id in cart)if(!items.some(i=>i.id===id))delete cart[id];
-  renderKeys();renderTicket();if(!$('#v-report').hidden)renderReport();if(!$('#v-requests').hidden)renderRequests();
-  if(itemsChanged&&!$('#v-items').hidden){if(!dirty&&!editing('#itemTable')){loadDraft();renderSetup()}if(!ddirty&&!editing('#deptTable2')){loadDeptDraft();renderDeptSetup()}if(!pdirty&&!editing('#peopleTable')){loadPeopleDraft();renderPeopleSetup()}}
+  renderKeys();renderTicket();if(!$('#v-report').hidden)renderReport();if(!$('#v-requests').hidden)renderRequests();if(!$('#v-loc').hidden&&!editing('#locRows'))renderLoc();
+  if(itemsChanged&&!$('#v-items').hidden){if(!dirty&&!editing('#itemTable')){loadDraft();renderSetup()}if(!ddirty&&!editing('#deptTable2')){loadDeptDraft();renderDeptSetup()}if(!pdirty&&!editing('#peopleTable')){loadPeopleDraft();renderPeopleSetup()}if(!ldirty&&!editing('#locTable')){loadLocDraft();renderLocSetup()}}
 }
 addEventListener('hashchange',view);view();renderAll(true);
 start();notifState();

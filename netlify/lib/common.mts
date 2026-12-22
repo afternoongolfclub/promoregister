@@ -5,6 +5,8 @@ import { getStore } from "@netlify/blobs"
 //   orders/<id>                  – a checkout (one blob each, so devices never overwrite each other)
 //   requests/<id>                – a sales rep's promo request (open → fulfilled / declined)
 //   photos/<itemId>              – product photo (JPEG)
+//   locations                    – other places stock is kept (front desk, meeting rooms)
+//   moves/<id>                   – stock brought to, used at, or returned from a location
 //   people/<slug>                – a person who requests or receives promos (name + usual department)
 //   push/subs/<hash>             – admin devices that turned on notifications
 //   push/vapid                   – the site's web push keys, created on first use
@@ -129,4 +131,36 @@ export async function rememberPerson(name: string, dept: string, deptCode = "") 
     count: Math.max(0, Math.round(num(prev.count))) + 1,
     lastUsed: Date.now(),
   })
+}
+
+// ---------- locations (front desk, meeting rooms…) ----------
+const DEFAULT_LOCATIONS = [
+  { id: "front-desk", name: "Front desk" },
+  { id: "meeting-rooms", name: "Meeting rooms" },
+]
+export const cleanLocation = (l: any) => ({ id: safeId(l?.id) || Math.random().toString(36).slice(2, 9), name: str(l?.name, 40) || "Location" })
+export async function readLocations() {
+  const l = await store().get("locations", { type: "json" })
+  return (Array.isArray(l) ? l : DEFAULT_LOCATIONS).map(cleanLocation)
+}
+
+// Per item: how much has moved from the booth to locations (brought in minus returned),
+// and per location + item: what's on hand there (brought in minus used minus returned).
+export function moveTotals(moves: any[]) {
+  const netOut: Record<string, number> = {}
+  const onHand: Record<string, Record<string, number>> = {}
+  const used: Record<string, number> = {}
+  for (const m of moves) {
+    const q = Math.max(0, Math.round(num(m.qty)))
+    const loc = (onHand[m.loc] ??= {})
+    if (m.kind === "in") { netOut[m.item] = (netOut[m.item] ?? 0) + q; loc[m.item] = (loc[m.item] ?? 0) + q }
+    else if (m.kind === "return") { netOut[m.item] = (netOut[m.item] ?? 0) - q; loc[m.item] = (loc[m.item] ?? 0) - q }
+    else if (m.kind === "used") { loc[m.item] = (loc[m.item] ?? 0) - q; used[m.item] = (used[m.item] ?? 0) + q }
+  }
+  return { netOut, onHand, used }
+}
+
+// What's left at the booth: starting stock minus booth orders minus stock moved to locations.
+export function boothLeft(item: any, orders: any[], moves: any[]) {
+  return item.stock - (givenOut(orders)[item.id] ?? 0) - (moveTotals(moves).netOut[item.id] ?? 0)
 }
