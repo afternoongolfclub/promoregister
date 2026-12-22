@@ -128,6 +128,8 @@ input[type=text],input[type=number],select{width:100%;font-size:18px;padding:12p
 .scanmsg{margin:6px 0 0;color:var(--soft);font-size:14px;min-height:1.3em}
 .people{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .people[hidden]{display:none}
+.autosave{font-size:14px;font-weight:600;color:var(--soft);min-width:150px;text-align:right}
+.autosave.busy{color:var(--mid)}.autosave.err{color:var(--out)}
 .pp{border:1px solid var(--line);background:var(--bg);border-radius:999px;padding:6px 12px;min-height:40px;font-weight:700;font-size:15px;display:inline-flex;align-items:baseline;gap:6px}
 .pp small{font-weight:600;color:var(--soft);font-size:12px}
 .pp[aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:#fff}.pp[aria-pressed=true] small{color:#ffffffc0}
@@ -226,15 +228,15 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
   <section class="view" id="v-items" hidden>
     <div class="panel">
       <div class="ph"><h2>Items and starting stock</h2>
-        <div class="row"><button class="btn" id="addItem">Add item</button><button class="btn primary" style="width:auto;min-height:48px;font-size:16px" id="saveItems">Save changes</button></div>
+        <div class="row"><button class="btn" id="addItem">Add item</button><span class="autosave" id="itemsSave" aria-live="polite">All changes saved</span></div>
       </div>
-      <p class="note">Set the promo bag as "Bag" so it shows as the big key. Starting stock is what you brought to the show; "left" counts go down as orders are checked out. Cost each is optional and is used for charge-back totals.</p>
+      <p class="note">Set the promo bag as "Bag" so it shows as the big key. Starting stock is what you brought to the show; "left" counts go down as orders are checked out. Cost each is optional and is used for charge-back totals. Changes save automatically.</p>
       <table class="stack setup" id="itemTable"></table>
       <p class="err" id="itemErr"></p>
     </div>
     <div class="panel">
       <div class="ph"><h2>Departments</h2>
-        <div class="row"><button class="btn" id="addDept">Add department</button><button class="btn primary" style="width:auto;min-height:48px;font-size:16px" id="saveDepts">Save departments</button></div>
+        <div class="row"><button class="btn" id="addDept">Add department</button><span class="autosave" id="deptsSave" aria-live="polite">All changes saved</span></div>
       </div>
       <p class="note">These are the buttons shown at checkout. The number is optional and goes on the report and Excel file for charge-backs.</p>
       <table class="stack setup" id="deptTable2"></table>
@@ -242,9 +244,9 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
     </div>
     <div class="panel">
       <div class="ph"><h2>People</h2>
-        <div class="row"><button class="btn" id="addPerson">Add person</button><button class="btn primary" style="width:auto;min-height:48px;font-size:16px" id="savePeople">Save people</button></div>
+        <div class="row"><button class="btn" id="addPerson">Add person</button><span class="autosave" id="peopleSave" aria-live="polite">All changes saved</span></div>
       </div>
-      <p class="note">Names are saved automatically the first time they're used at the kiosk or at checkout, with the department they picked. Next time it's one tap. Fix spellings or usual departments here.</p>
+      <p class="note">Names are saved automatically the first time they're used at the kiosk or at checkout, with the department they picked. Next time it's one tap. Fix spellings or usual departments here. Changes save automatically.</p>
       <input type="text" id="peopleSearch" placeholder="Search names" style="max-width:360px;margin-bottom:8px" aria-label="Search names">
       <table class="stack setup" id="peopleTable"></table>
       <p class="err" id="peopleErr"></p>
@@ -332,8 +334,6 @@ async function refresh(){
   polling=false;
 }
 function start(){refresh();setInterval(()=>{if(!document.hidden)refresh()},5000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()})}
-async function saveItems(list){await api('items',{method:'PUT',body:JSON.stringify({items:list})});items=list;await refresh();renderAll(true)}
-async function saveDepts(list){await api('departments',{method:'PUT',body:JSON.stringify({departments:list})});depts=list;await refresh();renderAll(true)}
 async function addOrder(o){await api('orders',{method:'POST',body:JSON.stringify(o)});await refresh()}
 async function delOrder(id){await api('orders/'+encodeURIComponent(id),{method:'DELETE'});await refresh()}
 
@@ -488,6 +488,25 @@ $('#xlsx').onclick=async()=>{
   setTimeout(()=>URL.revokeObjectURL(url),4000);toast('Excel file downloaded');
 };
 
+/* ---------- auto-save for Setup ---------- */
+// Saves a section about a second after the last edit (right away for removals), one save at a time,
+// retrying on failure. While a field in a section has focus, live updates won't redraw it.
+function makeSaver(statusId,save,onClean){
+  let timer=null,running=false,again=false,edits=0,retry=null;
+  const st=(t,c)=>{const el=$('#'+statusId);if(el){el.textContent=t;el.className='autosave'+(c?' '+c:'')}};
+  async function run(){
+    clearTimeout(timer);timer=null;
+    if(running){again=true;return}
+    running=true;const at=edits;st('Saving…','busy');
+    try{await save();if(edits===at){onClean();st('All changes saved')}}
+    catch(e){if(e.message!=='PIN'){st('Couldn’t save. Retrying…','err');clearTimeout(retry);retry=setTimeout(run,4000)}}
+    running=false;if(again){again=false;run()}
+  }
+  return{touch(delay=900){edits++;st('Unsaved changes…','busy');clearTimeout(timer);timer=setTimeout(run,delay)}};
+}
+const editing=sel=>{const a=document.activeElement;return!!(a&&a.closest&&a.closest(sel)&&a.matches('input,select,textarea'))};
+addEventListener('beforeunload',e=>{if(dirty||ddirty||pdirty){e.preventDefault();e.returnValue=''}});
+
 /* ---------- setup ---------- */
 let draft=[];
 function loadDraft(){draft=items.map(i=>({...i}))}
@@ -503,18 +522,16 @@ function renderSetup(){
       <td class="n">${g[i.id]||0}</td><td><button class="del" data-rm="${k}">Remove</button></td></tr>`).join('')+
     (draft.length?'':'<tr><td>No items yet. Add your promo bag first.</td></tr>')+'</tbody>';
 }
-$('#itemTable').addEventListener('input',e=>{const t=e.target,k=t.dataset.k;if(k==null)return;const f=t.dataset.f;draft[k][f]=f==='stock'||f==='cost'?num(t.value):t.value;dirty=true});
+$('#itemTable').addEventListener('input',e=>{const t=e.target,k=t.dataset.k;if(k==null)return;const f=t.dataset.f;draft[k][f]=f==='stock'||f==='cost'?num(t.value):t.value;dirty=true;itemSaver.touch(f==='kind'?0:900)});
 $('#itemTable').addEventListener('change',e=>{const t=e.target;if(t.dataset.photo!=null&&t.files&&t.files[0])uploadPhoto(+t.dataset.photo,t.files[0])});
-$('#itemTable').addEventListener('click',e=>{const u=e.target.closest('[data-unphoto]');if(u){removePhoto(+u.dataset.unphoto);return}const b=e.target.closest('[data-rm]');if(b){draft.splice(+b.dataset.rm,1);dirty=true;renderSetup()}});
+$('#itemTable').addEventListener('click',e=>{const u=e.target.closest('[data-unphoto]');if(u){removePhoto(+u.dataset.unphoto);return}const b=e.target.closest('[data-rm]');if(b){draft.splice(+b.dataset.rm,1);dirty=true;renderSetup();itemSaver.touch(0)}});
 $('#addItem').onclick=()=>{draft.push({id:Math.random().toString(36).slice(2,9),name:'',kind:draft.some(i=>i.kind==='bag')?'addon':'bag',stock:0,cost:0});dirty=true;renderSetup();
   const ins=document.querySelectorAll('#itemTable input[data-f=name]');ins[ins.length-1]?.focus()};
 let dirty=false;
-$('#saveItems').onclick=async()=>{
+const itemSaver=makeSaver('itemsSave',async()=>{
   const list=draft.filter(i=>String(i.name).trim()).map(i=>cleanItem({...i,name:String(i.name).trim()}));
-  $('#itemErr').textContent='';
-  try{await saveItems(list);dirty=false;toast('Items saved')}
-  catch(err){$('#itemErr').textContent='Couldn’t save. Check the connection and try again.'}
-};
+  await api('items',{method:'PUT',body:JSON.stringify({items:list})});items=list;renderKeys();renderTicket();
+},()=>{dirty=false});
 
 let ddraft=[],ddirty=false;
 function loadDeptDraft(){ddraft=depts.map(d=>({...d}))}
@@ -526,19 +543,17 @@ function renderDeptSetup(){
       <td class="n">${used[d.name]||0}</td><td><button class="del" data-drm="${k}">Remove</button></td></tr>`).join('')+
     (ddraft.length?'':'<tr><td>No departments yet.</td></tr>')+'</tbody>';
 }
-$('#deptTable2').addEventListener('input',e=>{const t=e.target,k=t.dataset.dk;if(k==null)return;ddraft[k][t.dataset.f]=t.value;ddirty=true});
-$('#deptTable2').addEventListener('click',e=>{const b=e.target.closest('[data-drm]');if(b){ddraft.splice(+b.dataset.drm,1);ddirty=true;renderDeptSetup()}});
+$('#deptTable2').addEventListener('input',e=>{const t=e.target,k=t.dataset.dk;if(k==null)return;ddraft[k][t.dataset.f]=t.value;ddirty=true;deptSaver.touch()});
+$('#deptTable2').addEventListener('click',e=>{const b=e.target.closest('[data-drm]');if(b){ddraft.splice(+b.dataset.drm,1);ddirty=true;renderDeptSetup();deptSaver.touch(0)}});
 $('#addDept').onclick=()=>{ddraft.push({id:Math.random().toString(36).slice(2,9),name:'',code:''});ddirty=true;renderDeptSetup();
   const ins=document.querySelectorAll('#deptTable2 input[data-f=name]');ins[ins.length-1]?.focus()};
-$('#saveDepts').onclick=async()=>{
+const deptSaver=makeSaver('deptsSave',async()=>{
   const list=ddraft.filter(d=>String(d.name).trim()).map(d=>cleanDept({...d,name:String(d.name).trim(),code:String(d.code).trim()}));
-  $('#deptErr').textContent='';
-  try{await saveDepts(list);ddirty=false;loadDeptDraft();renderDeptSetup();toast('Departments saved')}
-  catch(err){$('#deptErr').textContent='Couldn’t save. Check the connection and try again.'}
-};
+  await api('departments',{method:'PUT',body:JSON.stringify({departments:list})});depts=list;
+},()=>{ddirty=false});
 
 /* ---------- people (admin setup) ---------- */
-let pdraft=[],pdirty=false;
+let pdraft=[],pdirty=false;const premoved=new Set();
 function loadPeopleDraft(){pdraft=people.map(p=>({...p}))}
 function renderPeopleSetup(){
   const q=norm($('#peopleSearch').value);
@@ -552,15 +567,17 @@ function renderPeopleSetup(){
     `</tbody><datalist id="deptNames">${opts}</datalist>`;
 }
 $('#peopleSearch').addEventListener('input',renderPeopleSetup);
-$('#peopleTable').addEventListener('input',e=>{const t=e.target,k=t.dataset.pk;if(k==null)return;pdraft[k][t.dataset.f]=t.value;if(t.dataset.f==='dept'){const d=depts.find(x=>x.name===t.value);pdraft[k].deptCode=d?d.code:''}pdirty=true});
-$('#peopleTable').addEventListener('click',e=>{const b=e.target.closest('[data-prm]');if(b){pdraft.splice(+b.dataset.prm,1);pdirty=true;renderPeopleSetup()}});
+$('#peopleTable').addEventListener('input',e=>{const t=e.target,k=t.dataset.pk;if(k==null)return;pdraft[k][t.dataset.f]=t.value;if(t.dataset.f==='dept'){const d=depts.find(x=>x.name===t.value);pdraft[k].deptCode=d?d.code:''}pdirty=true;peopleSaver.touch()});
+$('#peopleTable').addEventListener('click',e=>{const b=e.target.closest('[data-prm]');if(b){const gone=pdraft.splice(+b.dataset.prm,1)[0];if(gone&&gone.id)premoved.add(gone.id);pdirty=true;renderPeopleSetup();peopleSaver.touch(0)}});
 $('#addPerson').onclick=()=>{$('#peopleSearch').value='';pdraft.unshift({id:'',name:'',dept:'',deptCode:'',count:0,lastUsed:0});pdirty=true;renderPeopleSetup();document.querySelector('#peopleTable input[data-f=name]')?.focus()};
-$('#savePeople').onclick=async()=>{
-  const list=pdraft.filter(p=>String(p.name).trim()).map(p=>({id:p.id,name:String(p.name).trim(),dept:String(p.dept||'').trim(),deptCode:p.deptCode||'',count:num(p.count),lastUsed:num(p.lastUsed)}));
-  $('#peopleErr').textContent='';
-  try{await api('people',{method:'PUT',body:JSON.stringify({people:list})});pdirty=false;await refresh();loadPeopleDraft();renderPeopleSetup();toast('People saved')}
-  catch(err){if(err.message!=='PIN')$('#peopleErr').textContent='Couldn’t save. Check the connection and try again.'}
-};
+const peopleSaver=makeSaver('peopleSave',async()=>{
+  const list=pdraft.filter(p=>String(p.name).trim()).map(p=>({id:p.id,name:String(p.name).trim(),dept:String(p.dept||'').trim(),deptCode:p.deptCode||''}));
+  const removed=[...premoved];
+  const r=await api('people',{method:'PUT',body:JSON.stringify({people:list,removed})});
+  removed.forEach(id=>premoved.delete(id));
+  // pick up the ids the server gave new or renamed people, without redrawing what's being typed
+  if(r&&Array.isArray(r.people))for(const d of pdraft){const m=r.people.find(x=>norm(x.name)===norm(d.name));if(m)d.id=m.id}
+},()=>{pdirty=false});
 
 /* ---------- requests (admin) ---------- */
 let seenReqs=null;
@@ -650,7 +667,7 @@ function shrink(file){return new Promise((ok,bad)=>{const img=new Image(),u=URL.
   img.onerror=()=>{URL.revokeObjectURL(u);bad(new Error('read'))};img.src=u})}
 async function uploadPhoto(k,file){
   const it=draft[k];if(!it)return;
-  if(!items.some(i=>i.id===it.id)){toast('Save changes first, then add the photo');return}
+  if(!items.some(i=>i.id===it.id)){toast('Give the product a name first, then add the photo');return}
   try{toast('Uploading photo…');const blob=await shrink(file);
     const r=await fetch('/api/photos/'+encodeURIComponent(it.id),{method:'PUT',headers:{'content-type':'image/jpeg','x-booth-pin':pin},body:blob});
     if(r.status===401){showPin();return}if(!r.ok)throw new Error(await r.text());
@@ -674,7 +691,7 @@ function view(){const v=views.includes(location.hash.slice(1))?location.hash.sli
 function renderAll(itemsChanged){
   for(const id in cart)if(!items.some(i=>i.id===id))delete cart[id];
   renderKeys();renderTicket();if(!$('#v-report').hidden)renderReport();if(!$('#v-requests').hidden)renderRequests();
-  if(itemsChanged&&!$('#v-items').hidden){if(!dirty){loadDraft();renderSetup()}if(!ddirty){loadDeptDraft();renderDeptSetup()}if(!pdirty){loadPeopleDraft();renderPeopleSetup()}}
+  if(itemsChanged&&!$('#v-items').hidden){if(!dirty&&!editing('#itemTable')){loadDraft();renderSetup()}if(!ddirty&&!editing('#deptTable2')){loadDeptDraft();renderDeptSetup()}if(!pdirty&&!editing('#peopleTable')){loadPeopleDraft();renderPeopleSetup()}}
 }
 addEventListener('hashchange',view);view();renderAll(true);
 start();notifState();

@@ -105,15 +105,28 @@ export default async (req: Request, context: Context) => {
       const body = await req.json()
       if (!Array.isArray(body?.people) || body.people.length > 2000) return new Response("Bad people", { status: 400 })
       const current = await readPeople()
-      const next = new Map<string, any>()
+      const byId = new Map(current.map((c) => [c.id, c]))
+      const keep = new Set<string>()
       for (const raw of body.people) {
         const p = cleanPerson(raw)
         if (!p.name) continue
-        const old = current.find((c) => c.id === str(raw?.id, 80))
-        next.set(personKey(p.name), { ...p, count: old?.count ?? p.count, lastUsed: old?.lastUsed ?? p.lastUsed })
+        const key = personKey(p.name)
+        const oldId = str(raw?.id, 80)
+        const old = byId.get(oldId) ?? byId.get(key.slice(7))
+        await s.setJSON(key, { ...p, count: old?.count ?? 0, lastUsed: old?.lastUsed ?? 0 })
+        keep.add(key)
+        // renamed: drop the record under the old name
+        if (oldId && "people/" + oldId !== key && byId.has(oldId)) await s.delete("people/" + oldId)
       }
-      for (const c of current) if (!next.has("people/" + c.id)) await s.delete("people/" + c.id)
-      for (const [key, p] of next) await s.setJSON(key, p)
+      if (Array.isArray(body.removed)) {
+        // only delete names the admin removed, so names added meanwhile at the kiosk stay
+        for (const id of body.removed) {
+          const k = "people/" + str(id, 80)
+          if (!keep.has(k)) await s.delete(k)
+        }
+      } else {
+        for (const c of current) if (!keep.has("people/" + c.id)) await s.delete("people/" + c.id)
+      }
       return Response.json({ people: await readPeople() })
     }
 
