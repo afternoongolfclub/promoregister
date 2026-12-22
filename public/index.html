@@ -268,6 +268,7 @@ const $=s=>document.querySelector(s);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num=v=>{const n=Number(v);return Number.isFinite(n)?n:0};
 const money=n=>'$'+n.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g,',');
+const isAdmin=document.body.dataset.mode==='admin';
 let items=[],depts=[],orders=[],requests=[],cart={};
 
 /* ---------- storage (Netlify backend) ---------- */
@@ -568,7 +569,7 @@ async function removePhoto(k){
 
 /* ---------- shell ---------- */
 let tt;function toast(t){const el=$('#toast');el.textContent=t;el.hidden=false;clearTimeout(tt);tt=setTimeout(()=>el.hidden=true,2600)}
-const isAdmin=document.body.dataset.mode==='admin',views=isAdmin?['register','report','requests','items']:['register','report'];
+const views=isAdmin?['register','report','requests','items']:['register','report'];
 function view(){const v=views.includes(location.hash.slice(1))?location.hash.slice(1):(document.body.dataset.start||'register');
   for(const s of ['register','report','requests','items'])$('#v-'+s).hidden=s!==v;
   if(location.hash==='#items'&&!isAdmin)history.replaceState(null,'','#register');
