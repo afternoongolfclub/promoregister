@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Tradeshow Promo Register</title>
 <link rel="icon" type="image/svg+xml" href="/icon.svg">
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
@@ -32,7 +32,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Source Sans 3
 button,input,select{font:inherit;color:inherit}
 button{cursor:pointer}
 :focus-visible{outline:3px solid var(--mid);outline-offset:2px}
-header{background:var(--blue);color:#fff;display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px;padding:12px max(3vw,14px)}
+header{background:var(--blue);color:#fff;display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px;padding:calc(12px + env(safe-area-inset-top)) max(3vw,14px,env(safe-area-inset-right)) 12px max(3vw,14px,env(safe-area-inset-left))}
 header h1{font-size:22px;margin:0;font-weight:800;line-height:1.1;flex:1 1 auto}
 nav{display:flex;gap:6px;flex-wrap:wrap}
 nav a{color:#fff;text-decoration:none;padding:10px 16px;border-radius:10px;font-weight:600;min-height:44px;display:inline-flex;align-items:center}
