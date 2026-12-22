@@ -500,7 +500,7 @@ function renderReport(){
     :'<tbody><tr><td class="empty">No orders yet.</td></tr></tbody>';
   $('#costNote').textContent=hasCost?'Charges use the cost each that was set when the order was checked out.':(isAdmin?'Add a cost each on Setup to see dollar charge-backs.':'Dollar charge-backs show once costs are added in the admin app.');
   const mt=moveTotals();
-  $('#invTable').innerHTML=`<thead><tr><th>Item</th><th class="n">Starting</th><th class="n">Given out at booth</th>${locations.map(l=>`<th class="n">At ${esc(l.name)}</th>`).join('')}<th class="n">Used at locations</th><th class="n">Left at booth</th><th>Level</th></tr></thead><tbody>`+
+  $('#invTable').innerHTML=`<thead><tr><th>Item</th><th class="n">Starting</th><th class="n">Given out at booth</th>${locations.map(l=>`<th class="n">At ${esc(l.name)}</th>`).join('')}<th class="n">Used at locations</th><th class="n">Left in Closet</th><th>Level</th></tr></thead><tbody>`+
     (sorted().map(i=>{const out=g[i.id]||0,l=left(i.id,g),p=i.stock?Math.max(0,Math.min(100,l/i.stock*100)):0;
       return `<tr><td>${esc(i.name)}</td><td class="n">${i.stock}</td><td class="n">${out}</td>${locations.map(lc=>`<td class="n">${(mt.onHand[lc.id]||{})[i.id]||0}</td>`).join('')}<td class="n">${mt.used[i.id]||0}</td><td class="n"><b>${l}</b></td><td><div class="bar"><i class="${p<=10?'low':''}" style="width:${p}%"></i></div></td></tr>`}).join('')||'<tr><td>No items yet.</td></tr>')+'</tbody>';
   const os=[...orders].sort((a,b)=>num(b.ts)-num(a.ts));
@@ -522,8 +522,8 @@ $('#xlsx').onclick=async()=>{
   const s2=[['Order time','Department','Dept #','Name / note','Item','Qty','Cost each ($)','Line charge ($)']];
   for(const o of [...orders].sort((a,b)=>num(a.ts)-num(b.ts)))for(const l of o.lines)s2.push([new Date(num(o.ts)),String(o.dept),String(o.deptCode||depts.find(x=>x.name===o.dept)?.code||''),o.note||'',l.name,num(l.qty),num(l.cost),+(num(l.qty)*num(l.cost)).toFixed(2)]);
   const mt=moveTotals();
-  const s3=[['Item','Type','Starting','Given out at booth',...locations.map(l=>'At '+l.name),'Used at locations','Left at booth'],...sorted().map(i=>[i.name,i.kind==='bag'?'Bag':'Add-on',i.stock,g[i.id]||0,...locations.map(l=>(mt.onHand[l.id]||{})[i.id]||0),mt.used[i.id]||0,left(i.id,g)])];
-  const s4=[['Date and time','Location','Item','What happened','Qty'],...[...moves].sort((a,b)=>a.ts-b.ts).map(m=>[new Date(m.ts),locations.find(l=>l.id===m.loc)?.name||m.loc,m.name||items.find(i=>i.id===m.item)?.name||m.item,{in:'Brought from booth',used:'Used',return:'Returned to booth'}[m.kind]||m.kind,m.qty])];
+  const s3=[['Item','Type','Starting','Given out at booth',...locations.map(l=>'At '+l.name),'Used at locations','Left in Closet'],...sorted().map(i=>[i.name,i.kind==='bag'?'Bag':'Add-on',i.stock,g[i.id]||0,...locations.map(l=>(mt.onHand[l.id]||{})[i.id]||0),mt.used[i.id]||0,left(i.id,g)])];
+  const s4=[['Date and time','Location','Item','What happened','Qty'],...[...moves].sort((a,b)=>a.ts-b.ts).map(m=>[new Date(m.ts),locations.find(l=>l.id===m.loc)?.name||m.loc,m.name||items.find(i=>i.id===m.item)?.name||m.item,{in:'From Closet',used:'Used',return:'Returned to Closet'}[m.kind]||m.kind,m.qty])];
   const add=(data,name,w)=>{const ws=XLSX.utils.aoa_to_sheet(data,{cellDates:true});ws['!cols']=w.map(x=>({wch:x}));XLSX.utils.book_append_sheet(wb,ws,name);return ws};
   add(s1,'Charge-backs',[18,10,8,...cols.map(c=>Math.max(10,c.name.length+2)),12,12]);
   const w2=add(s2,'All orders',[20,18,10,22,24,6,14,15]);
@@ -632,20 +632,20 @@ const peopleSaver=makeSaver('peopleSave',async()=>{
 /* ---------- locations (admin) ---------- */
 const locView=()=>{const m=location.hash.match(/^#loc-([\w-]+)$/);return m&&locations.find(l=>l.id===m[1])};
 function renderLocNav(){$('#locNav').innerHTML=locations.map(l=>`<a href="#loc-${esc(l.id)}" data-v="loc-${esc(l.id)}">${esc(l.name)}</a>`).join('')}
-const KIND={in:'Brought from booth',used:'Used',return:'Returned to booth'};
+const KIND={in:'From Closet',used:'Used',return:'Returned to Closet'};
 function renderLoc(){
   const loc=locView();if(!loc)return;
   const g=givenOut(),mt=moveTotals(),here=mt.onHand[loc.id]||{};
   const total=Object.values(here).reduce((t,q)=>t+q,0);
   $('#locTitle').textContent=loc.name;
-  $('#locNote').textContent=total?total+' item'+(total===1?'':'s')+' on hand here. Bringing items here takes them out of the booth count.':'Nothing here yet. Use “Bring from booth” to stock it.';
+  $('#locNote').textContent=total?total+' item'+(total===1?'':'s')+' on hand here. Bringing items here takes them out of the Closet count.':'Nothing here yet. Use “From Closet” to stock it.';
   const keep={};document.querySelectorAll('#locRows input[data-q]').forEach(i=>keep[i.dataset.q]=i.value);
   $('#locRows').innerHTML=sorted().map(i=>{const h=here[i.id]||0,b=left(i.id,g),q=keep[i.id]||'1';
     return `<div class="loc-row"><div class="thumb" ${i.photo?`style="background-image:url('${esc(photoUrl(i))}')"`:''}>${i.photo?'':''}</div>
-      <div><div class="nm">${esc(i.name)}</div><div class="sub">${b} left at the booth${mt.used[i.id]?` · ${mt.used[i.id]} used across locations`:''}</div></div>
+      <div><div class="nm">${esc(i.name)}</div><div class="sub">${b} left in the Closet${mt.used[i.id]?` · ${mt.used[i.id]} used across locations`:''}</div></div>
       <div class="have"><b>${h}</b><span>on hand</span></div>
       <div class="acts"><input type="number" min="1" step="1" inputmode="numeric" value="${esc(q)}" data-q="${esc(i.id)}" aria-label="How many of ${esc(i.name)}">
-        <button class="in" data-mv="in" data-it="${esc(i.id)}" ${b<1?'disabled':''}>Bring from booth</button>
+        <button class="in" data-mv="in" data-it="${esc(i.id)}" ${b<1?'disabled':''}>From Closet</button>
         <button data-mv="used" data-it="${esc(i.id)}" ${h<1?'disabled':''}>Used</button>
         <button data-mv="return" data-it="${esc(i.id)}" ${h<1?'disabled':''}>Return</button></div></div>`}).join('')||'<p class="empty">Add products in Setup first.</p>';
   const log=moves.filter(m=>m.loc===loc.id).sort((a,b)=>b.ts-a.ts).slice(0,40);
@@ -658,7 +658,7 @@ document.addEventListener('click',async e=>{
     const qty=Math.max(1,Math.round(num(inp&&inp.value)||1));b.disabled=true;
     try{const r=await fetch('/api/moves',{method:'POST',headers:{'content-type':'application/json','x-booth-pin':pin},body:JSON.stringify({loc:loc.id,item:it,qty,kind:b.dataset.mv})});
       if(r.status===401){showPin();return}if(!r.ok){toast(await r.text().catch(()=>'Couldn’t save that'));return}
-      const name=items.find(i=>i.id===it)?.name||'';toast({in:`Brought ${qty} ${name} to ${loc.name}`,used:`${qty} ${name} marked used`,return:`Returned ${qty} ${name} to the booth`}[b.dataset.mv]);
+      const name=items.find(i=>i.id===it)?.name||'';toast({in:`${qty} ${name} from the Closet to ${loc.name}`,used:`${qty} ${name} marked used`,return:`Returned ${qty} ${name} to the Closet`}[b.dataset.mv]);
       if(inp)inp.value='1';await refresh();
     }catch(err){toast('Couldn’t reach the server')}finally{b.disabled=false}
     return}

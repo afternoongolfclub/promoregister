@@ -122,7 +122,7 @@ export default async (req: Request, context: Context) => {
       const { netOut, onHand } = moveTotals(moves)
       const atBooth = item.stock - (givenOut(orders)[item.id] ?? 0) - (netOut[item.id] ?? 0)
       const here = onHand[loc.id]?.[item.id] ?? 0
-      if (kind === "in" && qty > atBooth) return new Response(`Only ${Math.max(0, atBooth)} ${item.name} left at the booth`, { status: 409 })
+      if (kind === "in" && qty > atBooth) return new Response(`Only ${Math.max(0, atBooth)} ${item.name} left in the Closet`, { status: 409 })
       if (kind !== "in" && qty > here) return new Response(`Only ${Math.max(0, here)} ${item.name} at ${loc.name}`, { status: 409 })
       const id = newId()
       const move = { ts: Date.now(), loc: loc.id, item: item.id, name: item.name, qty, kind, note: str(body?.note, 80) }
