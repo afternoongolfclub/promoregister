@@ -439,7 +439,7 @@ $('#saveDepts').onclick=async()=>{
 
 /* ---------- shell ---------- */
 let tt;function toast(t){const el=$('#toast');el.textContent=t;el.hidden=false;clearTimeout(tt);tt=setTimeout(()=>el.hidden=true,2600)}
-function view(){const v=['register','report','items'].includes(location.hash.slice(1))?location.hash.slice(1):'register';
+function view(){const v=['register','report','items'].includes(location.hash.slice(1))?location.hash.slice(1):(document.body.dataset.start||'register');
   for(const s of ['register','report','items'])$('#v-'+s).hidden=s!==v;
   document.querySelectorAll('nav a').forEach(a=>a.toggleAttribute('aria-current',a.dataset.v===v)&&a.setAttribute('aria-current','page'));
   if(v==='items'){if(!dirty){loadDraft();renderSetup()}if(!ddirty){loadDeptDraft();renderDeptSetup()}}if(v==='report')renderReport()}
