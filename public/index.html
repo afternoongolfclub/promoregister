@@ -36,6 +36,7 @@ header h1{font-size:22px;margin:0;font-weight:800;line-height:1.1;flex:1 1 auto}
 nav{display:flex;gap:6px;flex-wrap:wrap}
 nav a{color:#fff;text-decoration:none;padding:10px 16px;border-radius:10px;font-weight:600;min-height:44px;display:inline-flex;align-items:center}
 nav a[aria-current=page]{background:#fff;color:var(--blue)}
+body:not([data-mode=admin]) .admin-only{display:none}
 #sync{font-size:13px;opacity:.85;flex-basis:100%}
 @media(min-width:760px){#sync{flex-basis:auto}}
 main{padding:18px max(3vw,14px) 40px;max-width:1400px;margin:0 auto}
@@ -138,7 +139,7 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
   <nav>
     <a href="#register" data-v="register">Register</a>
     <a href="#report" data-v="report">Report</a>
-    <a href="#items" data-v="items">Setup</a>
+    <a href="#items" data-v="items" class="admin-only">Setup</a>
   </nav>
   <div id="sync">Connecting…</div>
   <button id="lock" class="btn ghost" style="color:#fff;border-color:#ffffff66;min-height:40px;padding:8px 14px">Lock</button>
@@ -277,7 +278,7 @@ const sorted=()=>[...items].sort((a,b)=>(a.kind==='bag'?0:1)-(b.kind==='bag'?0:1
 /* ---------- register ---------- */
 function renderKeys(){
   const g=givenOut(),bags=items.filter(i=>i.kind==='bag'),adds=items.filter(i=>i.kind!=='bag');
-  if(!items.length){$('#keys').innerHTML='<div class="panel"><h2>No items yet</h2><p>Go to <a href="#items">Setup</a> to add the promo bag and add-ons.</p></div>';return}
+  if(!items.length){$('#keys').innerHTML='<div class="panel"><h2>No items yet</h2><p>'+(isAdmin?'Go to <a href="#items">Setup</a> to add the promo bag and add-ons.':'Products are added in the admin app.')+'</p></div>';return}
   const key=i=>{const q=cart[i.id]||0,l=left(i.id,g)-q,low=l>0&&l<=Math.max(5,Math.ceil(i.stock*.1)),nm=esc(i.name);
     return `<div class="key ${i.kind==='bag'?'bag':''} ${low?'low':''} ${l<=0&&!q?'out':''} ${q?'in':''}">
       <button class="hit" data-add="${esc(i.id)}" ${l<=0?'disabled':''} aria-label="Add one ${nm}">
@@ -356,7 +357,7 @@ function renderReport(){
   $('#deptTable').innerHTML=rows.length?`<thead><tr><th>Department</th><th>Dept #</th><th class="n">Orders</th>${cols.map(c=>`<th class="n">${esc(c.name)}</th>`).join('')}<th class="n">Total items</th>${hasCost?'<th class="n">Charge</th>':''}</tr></thead><tbody>`+
     rows.map(r=>`<tr><td><b>${esc(r.dept)}</b></td><td>${esc(r.code)}</td><td class="n">${r.orders}</td>${cols.map(c=>`<td class="n">${r.qty[c.id]||''}</td>`).join('')}<td class="n"><b>${r.items}</b></td>${hasCost?`<td class="n"><b>${money(r.cost)}</b></td>`:''}</tr>`).join('')+'</tbody>'
     :'<tbody><tr><td class="empty">No orders yet.</td></tr></tbody>';
-  $('#costNote').textContent=hasCost?'Charges use the cost each that was set when the order was checked out.':'Add a cost each on Setup to see dollar charge-backs.';
+  $('#costNote').textContent=hasCost?'Charges use the cost each that was set when the order was checked out.':(isAdmin?'Add a cost each on Setup to see dollar charge-backs.':'Dollar charge-backs show once costs are added in the admin app.');
   $('#invTable').innerHTML=`<thead><tr><th>Item</th><th class="n">Starting</th><th class="n">Given out</th><th class="n">Left</th><th>Level</th></tr></thead><tbody>`+
     (sorted().map(i=>{const out=g[i.id]||0,l=i.stock-out,p=i.stock?Math.max(0,Math.min(100,l/i.stock*100)):0;
       return `<tr><td>${esc(i.name)}</td><td class="n">${i.stock}</td><td class="n">${out}</td><td class="n"><b>${l}</b></td><td><div class="bar"><i class="${p<=10?'low':''}" style="width:${p}%"></i></div></td></tr>`}).join('')||'<tr><td>No items yet.</td></tr>')+'</tbody>';
@@ -439,8 +440,10 @@ $('#saveDepts').onclick=async()=>{
 
 /* ---------- shell ---------- */
 let tt;function toast(t){const el=$('#toast');el.textContent=t;el.hidden=false;clearTimeout(tt);tt=setTimeout(()=>el.hidden=true,2600)}
-function view(){const v=['register','report','items'].includes(location.hash.slice(1))?location.hash.slice(1):(document.body.dataset.start||'register');
+const isAdmin=document.body.dataset.mode==='admin',views=isAdmin?['register','report','items']:['register','report'];
+function view(){const v=views.includes(location.hash.slice(1))?location.hash.slice(1):(document.body.dataset.start||'register');
   for(const s of ['register','report','items'])$('#v-'+s).hidden=s!==v;
+  if(location.hash==='#items'&&!isAdmin)history.replaceState(null,'','#register');
   document.querySelectorAll('nav a').forEach(a=>a.toggleAttribute('aria-current',a.dataset.v===v)&&a.setAttribute('aria-current','page'));
   if(v==='items'){if(!dirty){loadDraft();renderSetup()}if(!ddirty){loadDeptDraft();renderDeptSetup()}}if(v==='report')renderReport()}
 function renderAll(itemsChanged){

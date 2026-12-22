@@ -8,7 +8,7 @@ const swaps = [
   ['<meta name="apple-mobile-web-app-title" content="IPPE Promos">', '<meta name="apple-mobile-web-app-title" content="Promos Admin">'],
   ["<title>Tradeshow Promo Register</title>", "<title>IPPE Promos Admin</title>"],
   ["<h1>Tradeshow Promo Register</h1>", "<h1>IPPE Promos Admin</h1>"],
-  ["<body>", '<body data-start="report">'],
+  ["<body>", '<body data-start="report" data-mode="admin">'],
 ]
 
 let html = readFileSync("public/index.html", "utf8")
