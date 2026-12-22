@@ -37,6 +37,7 @@ nav{display:flex;gap:6px;flex-wrap:wrap}
 nav a{color:#fff;text-decoration:none;padding:10px 16px;border-radius:10px;font-weight:600;min-height:44px;display:inline-flex;align-items:center}
 nav a[aria-current=page]{background:#fff;color:var(--blue)}
 body:not([data-mode=admin]) .admin-only{display:none}
+body[data-mode=admin] #locNav{display:contents}
 nav .count{display:inline-grid;place-items:center;min-width:22px;height:22px;padding:0 6px;margin-left:6px;border-radius:99px;background:#CC1F3F;color:#fff;font-size:13px;font-weight:800}
 nav .count[hidden]{display:none}
 .reqs{display:grid;gap:12px}
@@ -190,7 +191,7 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
     <a href="#register" data-v="register">Register</a>
     <a href="#report" data-v="report">Report</a>
     <a href="#requests" data-v="requests" class="admin-only">Requests<span class="count" id="reqCount" hidden></span></a>
-    <span id="locNav" class="admin-only" style="display:contents"></span>
+    <span id="locNav" class="admin-only"></span>
     <a href="#items" data-v="items" class="admin-only">Setup</a>
   </nav>
   <div id="sync">Connecting…</div>
