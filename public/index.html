@@ -121,6 +121,16 @@ input[type=text],input[type=number],select{width:100%;font-size:18px;padding:12p
 .dkey[aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:#fff}
 .dkey[aria-pressed=true] .dc{color:#ffffffc0}
 .dkey.other{border-style:dashed}
+.namerow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+.scan{display:inline-flex;align-items:center;gap:6px;border:2px solid var(--blue);background:transparent;color:var(--blue);border-radius:10px;padding:0 14px;font-weight:700;min-height:50px}
+:root[data-theme=dark] .scan{color:#8fc1ee;border-color:#8fc1ee}
+.scan svg{width:22px;height:22px}.scan:disabled{opacity:.5}
+.scanmsg{margin:6px 0 0;color:var(--soft);font-size:14px;min-height:1.3em}
+.people{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.people[hidden]{display:none}
+.pp{border:1px solid var(--line);background:var(--bg);border-radius:999px;padding:6px 12px;min-height:40px;font-weight:700;font-size:15px;display:inline-flex;align-items:baseline;gap:6px}
+.pp small{font-weight:600;color:var(--soft);font-size:12px}
+.pp[aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:#fff}.pp[aria-pressed=true] small{color:#ffffffc0}
 #otherWrap[hidden]{display:none}
 .summary{background:var(--bg);border-radius:10px;padding:10px 12px;margin-top:12px;font-size:15px;color:var(--soft)}
 .err{color:var(--out);font-weight:600;min-height:1.5em;margin:6px 0 0}
@@ -229,6 +239,15 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
       <table class="stack setup" id="deptTable2"></table>
       <p class="err" id="deptErr"></p>
     </div>
+    <div class="panel">
+      <div class="ph"><h2>People</h2>
+        <div class="row"><button class="btn" id="addPerson">Add person</button><button class="btn primary" style="width:auto;min-height:48px;font-size:16px" id="savePeople">Save people</button></div>
+      </div>
+      <p class="note">Names are saved automatically the first time they're used at the kiosk or at checkout, with the department they picked. Next time it's one tap. Fix spellings or usual departments here.</p>
+      <input type="text" id="peopleSearch" placeholder="Search names" style="max-width:360px;margin-bottom:8px" aria-label="Search names">
+      <table class="stack setup" id="peopleTable"></table>
+      <p class="err" id="peopleErr"></p>
+    </div>
   </section>
 </main>
 
@@ -241,8 +260,14 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
       <label for="dept">Department name or number</label>
       <input type="text" id="dept" autocomplete="off">
     </div>
-    <label for="who">Name or note (optional)</label>
-    <input type="text" id="who" autocomplete="off">
+    <label for="who">Name (optional)</label>
+    <div class="namerow">
+      <input type="text" id="who" autocomplete="off" autocapitalize="words" maxlength="60" placeholder="Type, tap a name, or scan a badge">
+      <button type="button" class="scan" id="scan"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="3.2"/></svg>Scan badge</button>
+      <input type="file" id="badgeFile" accept="image/*" capture="environment" hidden>
+    </div>
+    <p class="scanmsg" id="scanMsg"></p>
+    <div class="people" id="whoPeople" role="group" aria-label="Saved names"></div>
     <p class="err" id="coErr"></p>
     <div class="row" style="justify-content:flex-end;margin-top:4px">
       <button type="button" class="btn ghost" id="cancel">Back</button>
@@ -262,6 +287,7 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 </div>
 <div class="toast" id="toast" hidden></div>
 
+<script src="/badge.js"></script>
 <script>
 {
 const $=s=>document.querySelector(s);
@@ -269,7 +295,7 @@ const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const num=v=>{const n=Number(v);return Number.isFinite(n)?n:0};
 const money=n=>'$'+n.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g,',');
 const isAdmin=document.body.dataset.mode==='admin';
-let items=[],depts=[],orders=[],requests=[],cart={};
+let items=[],depts=[],orders=[],requests=[],people=[],cart={};
 
 /* ---------- storage (Netlify backend) ---------- */
 function setSync(t){$('#sync').textContent=t}
@@ -294,9 +320,10 @@ async function refresh(){
     const its=(Array.isArray(s.items)?s.items:[]).map(cleanItem),ords=(Array.isArray(s.orders)?s.orders:[]).filter(o=>o&&Array.isArray(o.lines));
     const dps=(Array.isArray(s.departments)?s.departments:[]).map(cleanDept);
     const rqs=(Array.isArray(s.requests)?s.requests:[]).filter(r=>r&&Array.isArray(r.lines));
-    const sig=JSON.stringify([its,dps,ords.map(o=>o.id),rqs.map(r=>r.id+r.status)]);
-    const itemsChanged=JSON.stringify([its,dps])!==JSON.stringify([items,depts]);
-    items=its;depts=dps;orders=ords;noteNewRequests(rqs);requests=rqs;
+    const ppl=(Array.isArray(s.people)?s.people:[]).map(x=>({id:String(x.id),name:String(x.name||''),dept:String(x.dept||''),deptCode:String(x.deptCode||''),count:num(x.count),lastUsed:num(x.lastUsed)})).filter(x=>x.name);
+    const sig=JSON.stringify([its,dps,ords.map(o=>o.id),rqs.map(r=>r.id+r.status),ppl]);
+    const itemsChanged=JSON.stringify([its,dps,ppl])!==JSON.stringify([items,depts,people]);
+    items=its;depts=dps;orders=ords;people=ppl;noteNewRequests(rqs);requests=rqs;
     if(sig!==lastSig){lastSig=sig;renderAll(itemsChanged)}
     setSync('Live: synced across devices · updated '+new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit',second:'2-digit'}));
   }catch(e){if(e.message!=='PIN')setSync('Can’t reach the server right now. Retrying…')}
@@ -356,7 +383,7 @@ function renderDeptGrid(){
 $('#checkout').onclick=()=>{
   pick=null;$('#dept').value='';$('#who').value='';$('#coErr').textContent='';
   $('#coSum').textContent=Object.keys(cart).map(id=>`${cart[id]} × ${items.find(i=>i.id===id)?.name||''}`).join(' · ');
-  renderDeptGrid();$('#modal').hidden=false;
+  $('#scanMsg').textContent='';renderDeptGrid();renderWho();$('#modal').hidden=false;try{window.warmBadgeReader&&window.warmBadgeReader()}catch(e){}
 };
 $('#dgrid').onclick=e=>{const b=e.target.closest('[data-dpick]');if(!b)return;const id=b.dataset.dpick;
   if(id==='__other'){pick={other:true};renderDeptGrid();setTimeout(()=>$('#dept').focus(),30);return}
@@ -373,10 +400,39 @@ $('#coForm').onsubmit=async e=>{
   for(const id in cart)if(left(id,g)<cart[id]){$('#coErr').textContent='Not enough '+(items.find(i=>i.id===id)?.name||'stock')+' left. Adjust the order.';return}
   const lines=Object.keys(cart).map(id=>{const it=items.find(i=>i.id===id);return{id,name:it.name,kind:it.kind,qty:cart[id],cost:it.cost}});
   $('#confirm').disabled=true;
-  try{await addOrder({ts:Date.now(),dept,deptCode,note:$('#who').value.trim(),lines});
+  try{await addOrder({ts:Date.now(),dept,deptCode,note:$('#who').value.trim(),name:$('#who').value.trim(),lines});
     cart={};$('#modal').hidden=true;renderKeys();renderTicket();toast('Order saved — charged to '+dept);
   }catch(err){$('#coErr').textContent='Couldn’t save. Check the connection and try again.'}
   $('#confirm').disabled=false;
+};
+
+/* ---------- saved names at checkout ---------- */
+const norm=s=>String(s).toLowerCase().replace(/\s+/g,' ').trim();
+function renderWho(){
+  const q=norm($('#who').value),list=q?people.filter(p=>q.split(' ').every(w=>norm(p.name).includes(w))):people;
+  const shown=list.slice(0,q?10:12),cur=norm($('#who').value);
+  $('#whoPeople').innerHTML=shown.map(p=>`<button type="button" class="pp" data-who="${esc(p.id)}" aria-pressed="${norm(p.name)===cur}">${esc(p.name)}${p.dept?`<small>${esc(p.dept)}</small>`:''}</button>`).join('');
+  $('#whoPeople').hidden=!shown.length;
+}
+function useWho(p){
+  $('#who').value=p.name;
+  const d=depts.find(x=>norm(x.name)===norm(p.dept));
+  if(d)pick={id:d.id,name:d.name,code:d.code};else if(p.dept){pick={other:true};$('#dept').value=p.dept}
+  renderDeptGrid();renderWho();$('#coErr').textContent='';
+}
+$('#whoPeople').onclick=e=>{const b=e.target.closest('[data-who]');if(!b)return;const p=people.find(x=>x.id===b.dataset.who);if(p)useWho(p)};
+$('#who').addEventListener('input',renderWho);
+$('#scan').onclick=()=>$('#badgeFile').click();
+$('#badgeFile').onchange=async()=>{
+  const f=$('#badgeFile').files&&$('#badgeFile').files[0];$('#badgeFile').value='';if(!f)return;
+  const msg=$('#scanMsg');msg.textContent='Reading the badge…';$('#scan').disabled=true;
+  try{const {name}=await window.readBadge(f,t=>msg.textContent=t);
+    if(!name){msg.textContent='Couldn’t find a name on that photo. Try again closer, or type it.';return}
+    const known=people.find(p=>norm(p.name)===norm(name));
+    if(known){useWho(known);msg.textContent='Found '+known.name+'. Department selected.'}
+    else{$('#who').value=name;renderWho();msg.textContent='Read “'+name+'”. Fix it if needed.'}
+  }catch(e){msg.textContent='Couldn’t read the badge here. Type the name instead.'}
+  finally{$('#scan').disabled=false}
 };
 
 /* ---------- report ---------- */
@@ -479,6 +535,31 @@ $('#saveDepts').onclick=async()=>{
   catch(err){$('#deptErr').textContent='Couldn’t save. Check the connection and try again.'}
 };
 
+/* ---------- people (admin setup) ---------- */
+let pdraft=[],pdirty=false;
+function loadPeopleDraft(){pdraft=people.map(p=>({...p}))}
+function renderPeopleSetup(){
+  const q=norm($('#peopleSearch').value);
+  const rows=pdraft.map((p,k)=>({p,k})).filter(({p})=>!q||norm(p.name).includes(q)||norm(p.dept).includes(q));
+  const opts=depts.map(d=>`<option value="${esc(d.name)}">`).join('');
+  $('#peopleTable').innerHTML=`<thead><tr><th>Name</th><th>Usual department</th><th class="n">Times used</th><th></th></tr></thead><tbody>`+
+    rows.map(({p,k})=>`<tr><td><input type="text" data-pk="${k}" data-f="name" value="${esc(p.name)}" aria-label="Name"></td>
+      <td><input type="text" list="deptNames" data-pk="${k}" data-f="dept" value="${esc(p.dept)}" aria-label="Usual department"></td>
+      <td class="n">${num(p.count)}</td><td><button class="del" data-prm="${k}">Remove</button></td></tr>`).join('')+
+    (pdraft.length?(rows.length?'':'<tr><td>No names match.</td></tr>'):'<tr><td>No names yet. They’re added automatically the first time someone uses the kiosk or a name at checkout.</td></tr>')+
+    `</tbody><datalist id="deptNames">${opts}</datalist>`;
+}
+$('#peopleSearch').addEventListener('input',renderPeopleSetup);
+$('#peopleTable').addEventListener('input',e=>{const t=e.target,k=t.dataset.pk;if(k==null)return;pdraft[k][t.dataset.f]=t.value;if(t.dataset.f==='dept'){const d=depts.find(x=>x.name===t.value);pdraft[k].deptCode=d?d.code:''}pdirty=true});
+$('#peopleTable').addEventListener('click',e=>{const b=e.target.closest('[data-prm]');if(b){pdraft.splice(+b.dataset.prm,1);pdirty=true;renderPeopleSetup()}});
+$('#addPerson').onclick=()=>{$('#peopleSearch').value='';pdraft.unshift({id:'',name:'',dept:'',deptCode:'',count:0,lastUsed:0});pdirty=true;renderPeopleSetup();document.querySelector('#peopleTable input[data-f=name]')?.focus()};
+$('#savePeople').onclick=async()=>{
+  const list=pdraft.filter(p=>String(p.name).trim()).map(p=>({id:p.id,name:String(p.name).trim(),dept:String(p.dept||'').trim(),deptCode:p.deptCode||'',count:num(p.count),lastUsed:num(p.lastUsed)}));
+  $('#peopleErr').textContent='';
+  try{await api('people',{method:'PUT',body:JSON.stringify({people:list})});pdirty=false;await refresh();loadPeopleDraft();renderPeopleSetup();toast('People saved')}
+  catch(err){if(err.message!=='PIN')$('#peopleErr').textContent='Couldn’t save. Check the connection and try again.'}
+};
+
 /* ---------- requests (admin) ---------- */
 let seenReqs=null;
 function noteNewRequests(rqs){
@@ -574,11 +655,11 @@ function view(){const v=views.includes(location.hash.slice(1))?location.hash.sli
   for(const s of ['register','report','requests','items'])$('#v-'+s).hidden=s!==v;
   if(location.hash==='#items'&&!isAdmin)history.replaceState(null,'','#register');
   document.querySelectorAll('nav a').forEach(a=>a.toggleAttribute('aria-current',a.dataset.v===v)&&a.setAttribute('aria-current','page'));
-  if(v==='items'){if(!dirty){loadDraft();renderSetup()}if(!ddirty){loadDeptDraft();renderDeptSetup()}}if(v==='report')renderReport();if(v==='requests')renderRequests()}
+  if(v==='items'){if(!dirty){loadDraft();renderSetup()}if(!ddirty){loadDeptDraft();renderDeptSetup()}if(!pdirty){loadPeopleDraft();renderPeopleSetup()}}if(v==='report')renderReport();if(v==='requests')renderRequests()}
 function renderAll(itemsChanged){
   for(const id in cart)if(!items.some(i=>i.id===id))delete cart[id];
   renderKeys();renderTicket();if(!$('#v-report').hidden)renderReport();if(!$('#v-requests').hidden)renderRequests();
-  if(itemsChanged&&!$('#v-items').hidden){if(!dirty){loadDraft();renderSetup()}if(!ddirty){loadDeptDraft();renderDeptSetup()}}
+  if(itemsChanged&&!$('#v-items').hidden){if(!dirty){loadDraft();renderSetup()}if(!ddirty){loadDeptDraft();renderDeptSetup()}if(!pdirty){loadPeopleDraft();renderPeopleSetup()}}
 }
 addEventListener('hashchange',view);view();renderAll(true);
 start();notifState();

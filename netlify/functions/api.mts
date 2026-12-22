@@ -1,7 +1,8 @@
 import type { Config, Context } from "@netlify/functions"
 import { generateVAPIDKeys, sendNotification } from "web-push"
 import {
-  cleanDept, cleanItem, givenOut, newId, num, pinOk, readAll, readDepts, readItems, safeId, store, str,
+  cleanDept, cleanItem, cleanPerson, givenOut, newId, num, personKey, pinOk, readAll, readDepts, readItems, readPeople,
+  rememberPerson, safeId, store, str,
 } from "../lib/common.mts"
 
 // ---------- web push ----------
@@ -61,20 +62,21 @@ export default async (req: Request, context: Context) => {
   try {
     // Everything the register and admin apps show.
     if (req.method === "GET" && route === "state") {
-      const [items, departments, orders, requests] = await Promise.all([
-        readItems(), readDepts(), readAll("orders/"), readAll("requests/"),
+      const [items, departments, orders, requests, people] = await Promise.all([
+        readItems(), readDepts(), readAll("orders/"), readAll("requests/"), readPeople(),
       ])
-      return Response.json({ items, departments, orders, requests }, { headers: { "cache-control": "no-store" } })
+      return Response.json({ items, departments, orders, requests, people }, { headers: { "cache-control": "no-store" } })
     }
 
     // What the request kiosk needs: products with how many are left, and departments. No orders.
     if (req.method === "GET" && route === "catalog") {
-      const [items, departments, orders] = await Promise.all([readItems(), readDepts(), readAll("orders/")])
+      const [items, departments, orders, people] = await Promise.all([readItems(), readDepts(), readAll("orders/"), readPeople()])
       const g = givenOut(orders)
       return Response.json(
         {
           items: items.map((i) => ({ id: i.id, name: i.name, kind: i.kind, photo: i.photo, left: i.stock - (g[i.id] ?? 0) })),
           departments,
+          people: people.map(({ id, name, dept, deptCode }) => ({ id, name, dept, deptCode })),
         },
         { headers: { "cache-control": "no-store" } },
       )
@@ -99,6 +101,22 @@ export default async (req: Request, context: Context) => {
       return Response.json({ departments })
     }
 
+    if (req.method === "PUT" && route === "people") {
+      const body = await req.json()
+      if (!Array.isArray(body?.people) || body.people.length > 2000) return new Response("Bad people", { status: 400 })
+      const current = await readPeople()
+      const next = new Map<string, any>()
+      for (const raw of body.people) {
+        const p = cleanPerson(raw)
+        if (!p.name) continue
+        const old = current.find((c) => c.id === str(raw?.id, 80))
+        next.set(personKey(p.name), { ...p, count: old?.count ?? p.count, lastUsed: old?.lastUsed ?? p.lastUsed })
+      }
+      for (const c of current) if (!next.has("people/" + c.id)) await s.delete("people/" + c.id)
+      for (const [key, p] of next) await s.setJSON(key, p)
+      return Response.json({ people: await readPeople() })
+    }
+
     if (req.method === "POST" && route === "orders") {
       const body = await req.json()
       const dept = str(body?.dept, 40)
@@ -119,6 +137,8 @@ export default async (req: Request, context: Context) => {
       if (!order.lines.length) return new Response("No items", { status: 400 })
       const id = newId()
       await s.setJSON(`orders/${id}`, order, { onlyIfNew: true })
+      const who = str(body?.name, 60)
+      if (who) await rememberPerson(who, dept, order.deptCode).catch((e) => console.error(e))
       return Response.json({ id, ...order }, { status: 201 })
     }
 
@@ -144,6 +164,7 @@ export default async (req: Request, context: Context) => {
       }
       const id = newId()
       await s.setJSON(`requests/${id}`, request, { onlyIfNew: true })
+      await rememberPerson(name, dept, request.deptCode).catch((e) => console.error(e))
       const count = lines.reduce((t, l) => t + l.qty, 0)
       context.waitUntil(
         notifyAdmins({
@@ -225,7 +246,7 @@ export default async (req: Request, context: Context) => {
 }
 
 export const config: Config = {
-  path: ["/api/state", "/api/catalog", "/api/items", "/api/departments", "/api/orders", "/api/orders/*", "/api/requests", "/api/requests/*", "/api/push/*"],
+  path: ["/api/state", "/api/catalog", "/api/items", "/api/departments", "/api/people", "/api/orders", "/api/orders/*", "/api/requests", "/api/requests/*", "/api/push/*"],
   // Slows down PIN guessing; leaves room for several devices polling on one network.
   rateLimit: { windowLimit: 300, windowSize: 60, aggregateBy: ["ip", "domain"] },
 }

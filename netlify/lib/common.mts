@@ -5,6 +5,7 @@ import { getStore } from "@netlify/blobs"
 //   orders/<id>                  – a checkout (one blob each, so devices never overwrite each other)
 //   requests/<id>                – a sales rep's promo request (open → fulfilled / declined)
 //   photos/<itemId>              – product photo (JPEG)
+//   people/<slug>                – a person who requests or receives promos (name + usual department)
 //   push/subs/<hash>             – admin devices that turned on notifications
 //   push/vapid                   – the site's web push keys, created on first use
 export const store = () => getStore({ name: "promo-register", consistency: "strong" })
@@ -91,3 +92,41 @@ export function givenOut(orders: any[]) {
 }
 
 export const newId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+
+// ---------- people ----------
+export const personKey = (name: string) =>
+  "people/" + (name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "x")
+
+export function cleanPerson(p: any) {
+  return {
+    name: str(p?.name, 60),
+    dept: str(p?.dept, 40),
+    deptCode: str(p?.deptCode, 40),
+    count: Math.max(0, Math.round(num(p?.count))),
+    lastUsed: Math.max(0, Math.round(num(p?.lastUsed))),
+  }
+}
+
+export async function readPeople() {
+  const list = await readAll("people/")
+  return list
+    .map((p) => ({ id: p.id, ...cleanPerson(p) }))
+    .filter((p) => p.name)
+    .sort((a, b) => b.lastUsed - a.lastUsed)
+}
+
+// Remember a name with the department it was just used for. Safe to call on every order/request.
+export async function rememberPerson(name: string, dept: string, deptCode = "") {
+  name = str(name, 60)
+  if (!name || name.length < 2) return
+  const s = store()
+  const key = personKey(name)
+  const prev = ((await s.get(key, { type: "json" })) as any) ?? {}
+  await s.setJSON(key, {
+    name,
+    dept: str(dept, 40) || prev.dept || "",
+    deptCode: dept ? str(deptCode, 40) : prev.deptCode || "",
+    count: Math.max(0, Math.round(num(prev.count))) + 1,
+    lastUsed: Date.now(),
+  })
+}

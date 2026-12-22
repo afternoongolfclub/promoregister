@@ -69,6 +69,18 @@ main{max-width:1300px;margin:0 auto;padding:18px max(3vw,16px) 140px}
 .picked .q{margin-left:auto;font-weight:800;font-size:19px}
 label{display:block;font-weight:700;margin:20px 0 8px;font-size:18px}
 input[type=text]{width:100%;font-size:22px;padding:14px;border-radius:12px;border:2px solid var(--line);background:var(--bg);min-height:60px}
+.namerow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:stretch}
+.scan{display:inline-flex;align-items:center;gap:8px;border:2px solid var(--blue);background:#fff;color:var(--blue);border-radius:12px;padding:0 18px;font-weight:800;font-size:18px;min-height:60px}
+.scan svg{width:26px;height:26px}
+.scan:disabled{opacity:.5}
+.scanmsg{margin:8px 0 0;color:var(--soft);font-size:15px;min-height:1.4em}
+.scanmsg.ok{color:var(--blue);font-weight:700}
+.people{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.people[hidden]{display:none}
+.pp{border:2px solid var(--line);background:var(--bg);border-radius:999px;padding:8px 16px;min-height:48px;font-size:17px;font-weight:700;display:inline-flex;flex-direction:column;align-items:flex-start;justify-content:center;line-height:1.1}
+.pp small{font-weight:600;color:var(--soft);font-size:12px}
+.pp[aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:#fff}.pp[aria-pressed=true] small{color:#ffffffc0}
+.peoplehint{font-size:14px;color:var(--soft);margin-top:6px}
 .depts{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
 .dk{border:2px solid var(--line);background:var(--bg);border-radius:14px;padding:12px 14px;min-height:72px;text-align:left;display:flex;flex-direction:column;justify-content:center;gap:2px}
 .dk .dn{font-size:19px;font-weight:700;line-height:1.15}.dk .dc{font-size:14px;color:var(--soft)}
@@ -116,7 +128,13 @@ input[type=text]{width:100%;font-size:22px;padding:14px;border-radius:12px;borde
     <div class="note">Check your items, then tell us who you are.</div>
     <ul class="picked" id="picked"></ul>
     <label for="name">Your name</label>
-    <input type="text" id="name" autocomplete="off" autocapitalize="words" maxlength="60">
+    <div class="namerow">
+      <input type="text" id="name" autocomplete="off" autocapitalize="words" maxlength="60" placeholder="Type, tap your name below, or scan your badge">
+      <button type="button" class="scan" id="scan"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="3.2"/></svg>Scan badge</button>
+      <input type="file" id="badgeFile" accept="image/*" capture="environment" hidden>
+    </div>
+    <p class="scanmsg" id="scanMsg"></p>
+    <div class="people" id="people" role="group" aria-label="Pick your name"></div>
     <label>Department</label>
     <div class="depts" id="depts" role="group" aria-label="Department"></div>
     <div id="otherWrap" hidden>
@@ -160,13 +178,14 @@ input[type=text]{width:100%;font-size:22px;padding:14px;border-radius:12px;borde
 </div>
 <div class="toast" id="toast" hidden></div>
 
+<script src="/badge.js"></script>
 <script>
 {
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num=v=>{const n=Number(v);return Number.isFinite(n)?n:0};
 const NOPHOTO='<span class="none"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 8"/></svg>No photo</span>';
-let items=[],depts=[],cart={},pick=null,pin='';
+let items=[],depts=[],people=[],cart={},pick=null,pin='',chosen=null;
 try{pin=localStorage.getItem('promo.pin')||''}catch(e){}
 
 let tt;function toast(t){const el=$('#toast');el.textContent=t;el.hidden=false;clearTimeout(tt);tt=setTimeout(()=>el.hidden=true,3000)}
@@ -180,6 +199,7 @@ async function load(){
     const d=await r.json();
     items=(Array.isArray(d.items)?d.items:[]).map(i=>({id:String(i.id),name:String(i.name),kind:i.kind==='bag'?'bag':'addon',photo:num(i.photo),left:Math.max(0,Math.round(num(i.left)))}));
     depts=(Array.isArray(d.departments)?d.departments:[]).map(x=>({id:String(x.id),name:String(x.name),code:String(x.code||'')}));
+    people=(Array.isArray(d.people)?d.people:[]).map(x=>({id:String(x.id),name:String(x.name||''),dept:String(x.dept||''),deptCode:String(x.deptCode||'')})).filter(x=>x.name);
     for(const id in cart){const it=items.find(i=>i.id===id);if(!it)delete cart[id];else if(cart[id]>it.left)cart[id]=it.left;if(!cart[id])delete cart[id]}
     render();
   }catch(e){if(!items.length)$('#grid').innerHTML='<p class="empty">Can’t reach the server. Checking again…</p>'}
@@ -201,7 +221,7 @@ document.addEventListener('click',e=>{
   const a=e.target.closest('[data-add]');if(a&&!a.disabled){const it=items.find(i=>i.id===a.dataset.add);if(it&&(cart[it.id]||0)<it.left){cart[it.id]=(cart[it.id]||0)+1;render()}return}
   const d=e.target.closest('[data-dec]');if(d){const id=d.dataset.dec;cart[id]=(cart[id]||0)-1;if(cart[id]<=0)delete cart[id];render()}
 });
-function resetAll(){cart={};pick=null;$('#name').value='';$('#other').value='';$('#err').textContent='';$('#details').hidden=true;$('#thanks').hidden=true;render();scrollTo(0,0)}
+function resetAll(){cart={};pick=null;chosen=null;$('#scanMsg').textContent='';$('#scanMsg').className='scanmsg';$('#name').value='';$('#other').value='';$('#err').textContent='';$('#details').hidden=true;$('#thanks').hidden=true;render();scrollTo(0,0)}
 $('#reset').onclick=resetAll;
 
 // details step
@@ -210,10 +230,42 @@ function renderDepts(){
     `<button type="button" class="dk other" data-d="__other" aria-pressed="${!!(pick&&pick.other)}"><span class="dn">Other…</span><span class="dc">Type it in</span></button>`;
   $('#otherWrap').hidden=!(pick&&pick.other);
 }
+// saved people: tap your name to fill it in and pick your usual department
+const norm=s=>String(s).toLowerCase().replace(/\s+/g,' ').trim();
+function renderPeople(){
+  const q=norm($('#name').value),list=q?people.filter(p=>norm(p.name).includes(q)||q.split(' ').every(w=>norm(p.name).includes(w))):people;
+  const shown=list.slice(0,q?12:18);
+  $('#people').innerHTML=shown.map(p=>`<button type="button" class="pp" data-p="${esc(p.id)}" aria-pressed="${!!(chosen&&chosen.id===p.id)}">${esc(p.name)}${p.dept?`<small>${esc(p.dept)}</small>`:''}</button>`).join('');
+  $('#people').hidden=!shown.length;
+}
+function usePerson(p){
+  chosen=p;$('#name').value=p.name;
+  const d=depts.find(x=>norm(x.name)===norm(p.dept));
+  if(d)pick={id:d.id,name:d.name,code:d.code};else if(p.dept){pick={other:true};$('#other').value=p.dept}
+  renderDepts();renderPeople();$('#err').textContent='';
+}
+$('#people').onclick=e=>{const b=e.target.closest('[data-p]');if(!b)return;const p=people.find(x=>x.id===b.dataset.p);if(p)usePerson(p)};
+$('#name').addEventListener('input',()=>{if(chosen&&norm(chosen.name)!==norm($('#name').value))chosen=null;renderPeople()});
+
+// badge scan: photo stays on this tablet; only the name it reads is used
+$('#scan').onclick=()=>$('#badgeFile').click();
+$('#badgeFile').onchange=async()=>{
+  const f=$('#badgeFile').files&&$('#badgeFile').files[0];$('#badgeFile').value='';if(!f)return;
+  const msg=$('#scanMsg');msg.className='scanmsg';msg.textContent='Reading the badge…';$('#scan').disabled=true;
+  try{
+    const {name}=await window.readBadge(f,t=>msg.textContent=t);
+    if(!name){msg.textContent='Couldn’t find a name on that photo. Try again closer, or type it.';return}
+    const known=people.find(p=>norm(p.name)===norm(name));
+    if(known){usePerson(known);msg.className='scanmsg ok';msg.textContent='Welcome back, '+known.name.split(' ')[0]+'! Check your department below.'}
+    else{chosen=null;$('#name').value=name;renderPeople();msg.className='scanmsg ok';msg.textContent='We read “'+name+'”. Fix it if it’s not quite right.'}
+  }catch(e){msg.textContent='Couldn’t read the badge here. Please type your name.'}
+  finally{$('#scan').disabled=false}
+};
+
 $('#next').onclick=()=>{
   $('#picked').innerHTML=Object.keys(cart).map(id=>{const it=items.find(i=>i.id===id);if(!it)return'';
     return `<li>${it.photo?`<img src="${esc(photo(it))}" alt="">`:'<span class="ph"></span>'}<span>${esc(it.name)}</span><span class="q">× ${cart[id]}</span></li>`}).join('');
-  $('#err').textContent='';renderDepts();$('#details').hidden=false;$('#details').scrollTop=0;
+  $('#err').textContent='';renderDepts();renderPeople();$('#details').hidden=false;$('#details').scrollTop=0;try{window.warmBadgeReader&&window.warmBadgeReader()}catch(e){}
 };
 $('#back').onclick=()=>{$('#details').hidden=true};
 $('#depts').onclick=e=>{const b=e.target.closest('[data-d]');if(!b)return;
