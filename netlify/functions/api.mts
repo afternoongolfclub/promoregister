@@ -194,6 +194,12 @@ export default async (req: Request, context: Context) => {
       return Response.json({ ok: true, orderId })
     }
 
+    const delReq = route.match(/^requests\/([\w-]+)$/)
+    if (req.method === "DELETE" && delReq) {
+      await s.delete(`requests/${delReq[1]}`)
+      return new Response(null, { status: 204 })
+    }
+
     // ---------- push sign-up (admin devices) ----------
     if (req.method === "GET" && route === "push/key") {
       return Response.json({ publicKey: (await vapid()).publicKey })
